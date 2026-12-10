@@ -23,7 +23,7 @@ cat > "$WORK/opencode.json" <<JSON
       "npm": "@ai-sdk/openai-compatible",
       "name": "Ollama (local)",
       "options": { "baseURL": "http://127.0.0.1:11434/v1" },
-      "models": { "qwen3-coder:30b": { "name": "qwen3-coder:30b" }, "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b" } }
+      "models": { "qwen3-coder:30b": { "name": "qwen3-coder:30b" }, "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b" }, "qwen3:0.6b": { "name": "qwen3:0.6b" }, "qwen2.5-coder:3b": { "name": "qwen2.5-coder:3b" } }
     }
   }
 }
@@ -70,6 +70,6 @@ func TestHidden(test *testing.T) { hidden.Run(test, service.New, spec.All()[$IND
 GO
 (cd "$WORK" && go build ./... > "$RUN/build.txt" 2>&1); BUILD=$?
 (cd "$WORK" && go test -json ./zzcheck/ > "$RUN/hidden.jsonl" 2>&1)
-(cd "$WORK" && go run "$ROOT/runner/rules" "arms/$ARM/endpoints/$PACKAGE" > "$RUN/rules.txt" 2>&1)
+(cd "$ROOT" && go build -o "$ROOT/runs/bin/rules" ./runner/rules) && (cd "$WORK" && "$ROOT/runs/bin/rules" "arms/$ARM/endpoints/$PACKAGE" > "$RUN/rules.txt" 2>&1)
 (cd "$WORK" && git add -A -- "arms/$ARM" ':!*zz_generated.go' ':!*_test.go' && git diff --cached --numstat -- "arms/$ARM" > "$RUN/diff.numstat"; git diff --cached -- "arms/$ARM" > "$RUN/diff.patch")
 python3 -I "$ROOT/runner/summarize.py" "$RUN" "$ARM" "$MODEL" "$INDEX" "$STATUS" "$BUILD" "$((END-START))"
