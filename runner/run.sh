@@ -18,6 +18,7 @@ echo "$TASK_TEXT" > "$RUN/task.txt"
 cat > "$WORK/opencode.json" <<JSON
 {
   "\$schema": "https://opencode.ai/config.json",
+  "experimental": { "full_codemode": false, "codemode_vm": false, "codemode_repl": false, "codemode_agents": false },
   "provider": {
     "ollama": {
       "npm": "@ai-sdk/openai-compatible",
