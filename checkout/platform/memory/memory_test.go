@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -70,5 +71,48 @@ func TestLocksSerialise(test *testing.T) {
 	store.Read("seats", "e1", &seats)
 	if held != 50 || seats["free"] != 0 {
 		test.Fatalf("held %d, free %d", held, seats["free"])
+	}
+}
+
+func TestScopedTransactionsIsolateTenants(test *testing.T) {
+	queue := &Queue{}
+	store := NewStore(queue)
+	for _, tenant := range []string{"acme", "globex"} {
+		tenant := tenant
+		if err := store.Transaction(context.Background(), func(tx platform.Tx) error {
+			view := platform.Scoped(tx, tenant)
+			if _, err := view.Put("idempotency", "key-1", map[string]string{"tenant": tenant}, platform.Absent); err != nil {
+				return err
+			}
+			view.Publish("orders.placed", platform.Message{ID: "m-" + tenant})
+			return nil
+		}); err != nil {
+			test.Fatal(err)
+		}
+	}
+	err := store.Transaction(context.Background(), func(tx platform.Tx) error {
+		var seen map[string]string
+		if _, err := platform.Scoped(tx, "acme").Get("idempotency", "key-1", &seen); err != nil || seen["tenant"] != "acme" {
+			test.Fatalf("acme sees %v (%v)", seen, err)
+		}
+		count := 0
+		_ = platform.Scoped(tx, "globex").Scan("idempotency", "", func(key string, _ json.RawMessage) bool {
+			count++
+			if key != "key-1" {
+				test.Fatalf("globex sees key %q", key)
+			}
+			return true
+		})
+		if count != 1 {
+			test.Fatalf("globex sees %d rows", count)
+		}
+		return nil
+	})
+	if err != nil {
+		test.Fatal(err)
+	}
+	messages := queue.On("orders.placed")
+	if len(messages) != 2 || messages[0].Tenant != "acme" || messages[1].Tenant != "globex" {
+		test.Fatalf("messages %+v", messages)
 	}
 }

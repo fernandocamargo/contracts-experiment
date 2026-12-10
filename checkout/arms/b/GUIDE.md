@@ -25,6 +25,6 @@
 | `Poison` | which failures will never succeed | moves the message to the dead letter queue |
 | `Capacity` | how much work may wait at once | answers 429 when it is full, and loses nothing |
 
-Trace ids, logs and authentication need no function: the build does them for every feature.
+Tenants, trace ids, logs and authentication need no function: the build does them for every feature. Every transaction you receive already sees only the caller's tenant.
 
 **Look at the examples** in `features/`: one for each name above.

@@ -99,6 +99,43 @@ type Tx interface {
 	Publish(topic string, message Message)
 }
 
+// ---- Tenants ---------------------------------------------------------------------------------------------------
+
+// Scoped returns a view of a transaction that only sees one tenant's rows: every key is read and written under the
+// tenant, so another tenant's row with the same key is invisible. Messages published through it carry the tenant.
+// Every feature must use it for tenant data. Shared tables (the catalogue, for example) use the plain transaction.
+func Scoped(tx Tx, tenant string) Tx { return scoped{tx, tenant} }
+
+type scoped struct {
+	tx     Tx
+	tenant string
+}
+
+func (view scoped) key(key string) string { return view.tenant + "|" + key }
+
+func (view scoped) Get(table string, key string, value any) (int64, error) {
+	return view.tx.Get(table, view.key(key), value)
+}
+
+func (view scoped) Put(table string, key string, value any, expected int64) (int64, error) {
+	return view.tx.Put(table, view.key(key), value, expected)
+}
+
+func (view scoped) Delete(table string, key string) error { return view.tx.Delete(table, view.key(key)) }
+
+func (view scoped) Lock(table string, key string) error { return view.tx.Lock(table, view.key(key)) }
+
+func (view scoped) Scan(table string, prefix string, each func(string, json.RawMessage) bool) error {
+	return view.tx.Scan(table, view.key(prefix), func(key string, raw json.RawMessage) bool {
+		return each(key[len(view.tenant)+1:], raw)
+	})
+}
+
+func (view scoped) Publish(topic string, message Message) {
+	message.Tenant = view.tenant
+	view.tx.Publish(topic, message)
+}
+
 // ---- Queue -----------------------------------------------------------------------------------------------------
 
 // Message is one queue message. Delivery is at least once: the same message may arrive more than once.
@@ -107,6 +144,7 @@ type Message struct {
 	Topic   string          `json:"topic"`
 	Body    json.RawMessage `json:"body"`
 	TraceID string          `json:"traceId"`
+	Tenant  string          `json:"tenant"`
 	Attempt int             `json:"attempt"` // 1 on the first delivery
 }
 
