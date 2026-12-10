@@ -28,7 +28,10 @@ cat > "$WORK/opencode.json" <<JSON
         "qwen3-coder:30b": { "name": "qwen3-coder:30b", "tool_call": true },
         "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b", "tool_call": true },
         "qwen2.5-coder:3b": { "name": "qwen2.5-coder:3b", "tool_call": true },
-        "qwen3:0.6b": { "name": "qwen3:0.6b", "tool_call": true }
+        "qwen3:0.6b": { "name": "qwen3:0.6b", "tool_call": true },
+        "llama3.1:8b": { "name": "llama3.1:8b", "tool_call": true },
+        "qwen3:14b": { "name": "qwen3:14b", "tool_call": true },
+        "gpt-oss:20b": { "name": "gpt-oss:20b", "tool_call": true }
       }
     }
   }
