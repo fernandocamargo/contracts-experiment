@@ -108,20 +108,19 @@ The model writes the handler, its wiring and its visible tests.
 The build owns the plumbing. For each endpoint folder, `go generate` writes the handler: authentication, decoding, the shared client, the retry loop, error mapping and logging. The model only writes the functions the generated code calls:
 
 ```go
-// shipments/create/validate.go: the model writes this
+// endpoints/<task>/contracts.go: the model writes these three functions
+
+// Validate returns a platform.FieldError for the first argument, or combination of arguments, that breaks a rule.
 func Validate(input Input) error
 
-// shipments/create/call.go
-func Call(ctx context.Context, carrier Carrier, input Input) (Quote, error)
+// Call calls the downstream service once, through the shared client, and returns its answer.
+func Call(ctx context.Context, downstream platform.Downstream, input Input) (Result, error)
 
-// shipments/create/retry.go
+// Retry reports whether the build should call the downstream service again after this failed attempt.
 func Retry(attempt int, err error) bool
-
-// shipments/create/answer.go
-func Answer(quote Quote) Response
 ```
 
-The generator reads the task spec for the types (`Input`, `Quote`, `Response`). The model gets the same task spec and the same model instructions as way A, minus the harness. It gets one sentence: *fill in these functions. The build does the rest.*
+The build reads the task's `task.json` for the input type, writes the handler (`zz_generated.go`), writes a stub of `contracts.go` that compiles and fails, and registers the route. The answer (201 with the id) is plumbing, so the build writes it too. The model gets the same task text as way A. It is told to write the three functions and not to edit the generated file.
 
 **Way B has no hooks, no retrieval and no review loop.** It only has the compiler.
 
@@ -137,7 +136,7 @@ Three open models, all free to run as often as needed (#1300 to #1303). The auth
 
 **The ranking is not ours.** Before the first run, we rank the three by their public SWE-bench Verified scores, with the source and the date. The top one is "the strongest" in H6, and the last one is "the weakest". DeepSeek may outrank Qwen3-Coder: then DeepSeek is the strongest.
 
-**The floor.** If `qwen2.5-coder:1.5b` cannot complete a trivial task through the agent tool in the pilot, we step up to `qwen2.5-coder:3b` (1.9 GB) and record why.
+**The floor.** The weakest model must be able to drive the agent: read a file, edit a file, run a command. Below that, the experiment would only measure that a model cannot use tools, which says nothing about the environments. We test the floor on one pilot task. In the setup trials (10 December), `qwen2.5-coder:1.5b` made no tool call at all. If `qwen3:0.6b` (already installed) also cannot, we step up to `qwen2.5-coder:3b` (1.9 GB), then larger, until one can. We record each step.
 
 **What "strongest" means here.** The top open models score about 80% on SWE-bench Verified. They are far too large for a laptop, and their free tiers have daily limits. So "strongest" means the strongest we can run without limits. The article says so.
 
@@ -148,11 +147,14 @@ Three open models, all free to run as often as needed (#1300 to #1303). The auth
 
 ## 7. One run
 
-1. A fresh copy of the repository at a fixed commit, in its own folder.
-2. The task spec goes to the agent with the arm's setup.
+1. A fresh copy of the repository at a fixed commit, in its own folder: `go.mod`, `platform/` and the arm's folder only. The hidden tests and the task generator are not in it.
+2. The task text goes to the agent with the arm's setup, through OpenCode (`opencode run`). The project configuration is the same for every run:
+   - **Plain tools** (read, edit, write, shell). OpenCode's experimental code mode is off. In the setup trials, it gave the model a JavaScript sandbox instead of tools, and no model could use it.
+   - **Tool calls declared** for the local models, so OpenCode offers them the tools.
+   - **One working instruction for every arm and every model:** *"Work with your tools now: read the files you need, edit the code, and run the build. Do not stop to describe a plan. Do not stop until the build passes."* In the setup trials, a model announced a plan and stopped without acting.
 3. The agent works until it says the task is complete, or until a limit: **20 minutes, or 30 model turns**, whichever comes first.
 4. No internet except the model's API. No human help.
-5. After the run, the experiment's own scripts run the checks, not the agent. They run the build, the hidden tests, the rule checks and the line count of the diff.
+5. After the run, the experiment's own scripts run the checks, not the agent. They copy in the hidden tests only now, then run the build, the hidden tests, the rule checks and the line count of the diff. **If the build fails, every hidden test of the task counts as failed.**
 6. We keep everything: the full transcript, the diff, the test output, the token count, the time.
 
 Runs go 3 or 4 at a time. We shuffle the order of runs, so no arm always runs when the machine is quiet.
@@ -200,7 +202,19 @@ Runs go 3 or 4 at a time. We shuffle the order of runs, so no arm always runs wh
 - **Main run:** 240 runs, about one to two days of machine time at 3 or 4 runs at a time.
 - **Money:** none. DeepSeek's free tier and a local model. The cost is machine time: the pilot tells us how much.
 
-## 13. Open decisions for the author
+## 13. What the setup trials changed (10 December)
+
+Trial runs on one pilot task, before any result counts. Each change applies to every arm and every model:
+
+1. OpenCode's code mode off, so every model gets plain tools.
+2. Tool calls declared for the local models.
+3. One working instruction for every run (section 7).
+4. A build failure counts as every hidden test failed.
+5. The floor rule (section 6), after `qwen2.5-coder:1.5b` made no tool call.
+
+With these, `qwen3-coder:30b` read and edited the contract file on way B in about four minutes. It did not keep the given signatures, so the build failed. That is a result of the kind the experiment measures, not a setup problem. The trials do not count.
+
+## 14. Open decisions for the author
 
 1. ~~The models~~ Settled (#1302 to #1304): see section 6.
 2. **The repository.** A new public repository of its own (proposed), or a folder in the framework demo.
