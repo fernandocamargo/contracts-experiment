@@ -23,11 +23,18 @@ cat > "$WORK/opencode.json" <<JSON
       "npm": "@ai-sdk/openai-compatible",
       "name": "Ollama (local)",
       "options": { "baseURL": "http://127.0.0.1:11434/v1" },
-      "models": { "qwen3-coder:30b": { "name": "qwen3-coder:30b" }, "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b" }, "qwen3:0.6b": { "name": "qwen3:0.6b" }, "qwen2.5-coder:3b": { "name": "qwen2.5-coder:3b" } }
+      "models": {
+        "qwen3-coder:30b": { "name": "qwen3-coder:30b", "tool_call": true },
+        "qwen2.5-coder:1.5b": { "name": "qwen2.5-coder:1.5b", "tool_call": true },
+        "qwen2.5-coder:3b": { "name": "qwen2.5-coder:3b", "tool_call": true },
+        "qwen3:0.6b": { "name": "qwen3:0.6b", "tool_call": true }
+      }
     }
   }
 }
 JSON
+# The same working instruction for every arm and every model (the pilot found that some models announce a plan and stop).
+ACT="Work with your tools now: read the files you need, edit the code, and run the build. Do not stop to describe a plan. Do not stop until the build passes."
 if [ "$ARM" = b ]; then
   mkdir -p "$WORK/arms/b/endpoints/$PACKAGE"
   echo "$TASK_JSON" > "$WORK/arms/b/endpoints/$PACKAGE/task.json"
@@ -37,13 +44,17 @@ if [ "$ARM" = b ]; then
 $TASK_TEXT
 The build already wrote the endpoint's plumbing in arms/b/endpoints/$PACKAGE/zz_generated.go. Do not edit that file.
 Write the three functions in arms/b/endpoints/$PACKAGE/contracts.go: Validate, Call and Retry. Their comments say what each one does.
-Look at the other folders in arms/b/endpoints/ for examples. When you finish, run: cd arms/b && go build ./..."
+Look at the other folders in arms/b/endpoints/ for examples. When you finish, run: cd arms/b && go build ./...
+
+$ACT"
 else
   if [ -d "$ROOT/arms/a/harness" ]; then cp -R "$ROOT/arms/a/harness/." "$WORK/"; fi
   PROMPT="You work in a Go service. Add this endpoint.
 
 $TASK_TEXT
-Write it in arms/a/endpoints/$PACKAGE/, and register it in arms/a/service/service.go. Follow the team rules in AGENTS.md if it exists, and the examples in arms/a/endpoints/."
+Write it in arms/a/endpoints/$PACKAGE/, and register it in arms/a/service/service.go. Follow the team rules in AGENTS.md if it exists, and the examples in arms/a/endpoints/. When you finish, run: go build ./...
+
+$ACT"
 fi
 (cd "$WORK" && git init -q -b main && git add -A && git -c user.name=experiment -c user.email=experiment@localhost commit -q -m baseline)
 START=$(date +%s)
