@@ -1,0 +1,66 @@
+{
+  "name": "request-refund",
+  "method": "POST",
+  "path": "/refunds",
+  "fields": [
+    {
+      "name": "refundReference",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "durationHours",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 650
+    },
+    {
+      "name": "insured",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "name": "market",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "BR",
+        "ES",
+        "IT",
+        "NL",
+        "PT"
+      ]
+    },
+    {
+      "name": "notes",
+      "type": "string",
+      "required": false
+    }
+  ],
+  "rules": [
+    {
+      "text": "insured must not be true when durationHours is more than 443",
+      "kind": "forbidden-above",
+      "if": "durationHours",
+      "then": "insured",
+      "limit": 443
+    },
+    {
+      "text": "when market is BR, durationHours must be at most 443",
+      "kind": "max-when",
+      "if": "market",
+      "equals": "BR",
+      "then": "durationHours",
+      "limit": 443
+    }
+  ],
+  "operation": "refunds.request",
+  "payload": [
+    "refundReference",
+    "durationHours",
+    "insured",
+    "market"
+  ],
+  "attempts": 3
+}

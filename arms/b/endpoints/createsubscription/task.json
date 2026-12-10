@@ -1,0 +1,61 @@
+{
+  "name": "create-subscription",
+  "method": "POST",
+  "path": "/subscriptions",
+  "fields": [
+    {
+      "name": "subscriptionReference",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "amount",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 950
+    },
+    {
+      "name": "express",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "name": "market",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "BR",
+        "DE",
+        "FR",
+        "IT",
+        "NL"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "text": "express must not be true when amount is more than 347",
+      "kind": "forbidden-above",
+      "if": "amount",
+      "then": "express",
+      "limit": 347
+    },
+    {
+      "text": "when market is BR, amount must be at most 347",
+      "kind": "max-when",
+      "if": "market",
+      "equals": "BR",
+      "then": "amount",
+      "limit": 347
+    }
+  ],
+  "operation": "subscriptions.create",
+  "payload": [
+    "subscriptionReference",
+    "amount",
+    "express",
+    "market"
+  ],
+  "attempts": 4
+}

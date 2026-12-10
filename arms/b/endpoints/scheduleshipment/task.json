@@ -1,0 +1,61 @@
+{
+  "name": "schedule-shipment",
+  "method": "POST",
+  "path": "/shipments",
+  "fields": [
+    {
+      "name": "shipmentReference",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "quantity",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 800
+    },
+    {
+      "name": "recurring",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "name": "country",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "ES",
+        "FR",
+        "IT",
+        "NL",
+        "PT"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "text": "recurring must not be true when quantity is more than 467",
+      "kind": "forbidden-above",
+      "if": "quantity",
+      "then": "recurring",
+      "limit": 467
+    },
+    {
+      "text": "when country is ES, quantity must be at most 467",
+      "kind": "max-when",
+      "if": "country",
+      "equals": "ES",
+      "then": "quantity",
+      "limit": 467
+    }
+  ],
+  "operation": "shipments.schedule",
+  "payload": [
+    "shipmentReference",
+    "quantity",
+    "recurring",
+    "country"
+  ],
+  "attempts": 3
+}

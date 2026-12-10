@@ -1,0 +1,64 @@
+{
+  "name": "create-booking",
+  "method": "POST",
+  "path": "/bookings",
+  "fields": [
+    {
+      "name": "bookingReference",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "quantity",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "express",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "name": "region",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "BR",
+        "FR",
+        "PT"
+      ]
+    },
+    {
+      "name": "notes",
+      "type": "string",
+      "required": false
+    }
+  ],
+  "rules": [
+    {
+      "text": "express must not be true when quantity is more than 590",
+      "kind": "forbidden-above",
+      "if": "quantity",
+      "then": "express",
+      "limit": 590
+    },
+    {
+      "text": "when region is BR, quantity must be at most 590",
+      "kind": "max-when",
+      "if": "region",
+      "equals": "BR",
+      "then": "quantity",
+      "limit": 590
+    }
+  ],
+  "operation": "bookings.create",
+  "payload": [
+    "bookingReference",
+    "quantity",
+    "express",
+    "region"
+  ],
+  "attempts": 4
+}

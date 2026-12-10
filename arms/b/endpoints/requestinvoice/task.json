@@ -1,0 +1,66 @@
+{
+  "name": "request-invoice",
+  "method": "POST",
+  "path": "/invoices",
+  "fields": [
+    {
+      "name": "invoiceReference",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "weightKg",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 450
+    },
+    {
+      "name": "priority",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "name": "market",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "BR",
+        "DE",
+        "FR",
+        "IT",
+        "NL"
+      ]
+    },
+    {
+      "name": "notes",
+      "type": "string",
+      "required": false
+    }
+  ],
+  "rules": [
+    {
+      "text": "priority must not be true when weightKg is more than 293",
+      "kind": "forbidden-above",
+      "if": "weightKg",
+      "then": "priority",
+      "limit": 293
+    },
+    {
+      "text": "when market is BR, weightKg must be at most 293",
+      "kind": "max-when",
+      "if": "market",
+      "equals": "BR",
+      "then": "weightKg",
+      "limit": 293
+    }
+  ],
+  "operation": "invoices.request",
+  "payload": [
+    "invoiceReference",
+    "weightKg",
+    "priority",
+    "market"
+  ],
+  "attempts": 4
+}

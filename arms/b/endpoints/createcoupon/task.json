@@ -1,0 +1,59 @@
+{
+  "name": "create-coupon",
+  "method": "POST",
+  "path": "/coupons",
+  "fields": [
+    {
+      "name": "couponReference",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "seats",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "name": "express",
+      "type": "boolean",
+      "required": false
+    },
+    {
+      "name": "country",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "BR",
+        "ES",
+        "PT"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "text": "express must not be true when seats is more than 487",
+      "kind": "forbidden-above",
+      "if": "seats",
+      "then": "express",
+      "limit": 487
+    },
+    {
+      "text": "when country is BR, seats must be at most 487",
+      "kind": "max-when",
+      "if": "country",
+      "equals": "BR",
+      "then": "seats",
+      "limit": 487
+    }
+  ],
+  "operation": "coupons.create",
+  "payload": [
+    "couponReference",
+    "seats",
+    "express",
+    "country"
+  ],
+  "attempts": 1
+}
