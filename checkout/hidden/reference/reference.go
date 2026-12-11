@@ -60,6 +60,10 @@ func render(name string, task tasks.Task, folder string) (string, error) {
 		params = tasks.Decode[tasks.Letters](task)
 	case "views":
 		params = tasks.Decode[tasks.Projected](task)
+	case "limits":
+		params = tasks.Decode[tasks.Limit](task)
+	case "backpressure":
+		params = tasks.Decode[tasks.Backlog](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -75,6 +79,8 @@ func init() {
 	define("dead-letters", letters)
 	define("views", views)
 	define("views/extra", viewsRead)
+	define("limits", limits)
+	define("backpressure", backpressure)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -437,5 +443,74 @@ func Authorize(caller platform.Identity, resource Resource, input Input) error {
 
 func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
 	return Output{Entries: resource.Entries}, nil
+}
+`
+
+const limits = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID string ` + "`json:\"-\" path:\"id\"`" + `
+}
+
+type Resource map[string]any
+
+type Output map[string]any
+
+func Validate(input Input) error { return nil }
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error { return nil }
+
+func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+	return Output(resource), nil
+}
+`
+
+const backpressure = `package {{.Package}}
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Item struct {
+	SKU   string ` + "`json:\"sku\"`" + `
+	Value int64  ` + "`json:\"{{.P.Item}}\"`" + `
+}
+
+type Input struct {
+	Items []Item ` + "`json:\"items\"`" + `
+}
+
+func Validate(input Input) error {
+	if len(input.Items) < 1 || len(input.Items) > {{.P.Max}} {
+		return platform.FieldError{Field: "items", Message: "must hold from 1 to {{.P.Max}} items"}
+	}
+	for index, item := range input.Items {
+		if item.SKU == "" || item.Value < 0 {
+			return platform.FieldError{Field: fmt.Sprintf("items[%d]", index), Message: "needs a sku and a value of 0 or more"}
+		}
+	}
+	return nil
+}
+
+func Authorize(caller platform.Identity, input Input) error { return nil }
+
+func Process(ctx context.Context, env factory.Env, input Input) error {
+	for _, item := range input.Items {
+		if _, err := env.Tx.Put("{{.P.Table}}", env.Caller.APIKey+"/"+item.SKU, item, platform.Any); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 `
