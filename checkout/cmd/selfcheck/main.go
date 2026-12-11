@@ -68,25 +68,36 @@ func check(root string, task tasks.Task) (string, error) {
 			return string(output), err
 		}
 	}
-	folder := filepath.Join(work, "checkout/arms/b/features", task.Name)
-	if _, err := os.Stat(folder); err == nil {
-		return "", fmt.Errorf("an example already uses the folder %s", task.Name)
-	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		return "", err
-	}
-	spec, _ := json.MarshalIndent(task.Feature, "", "  ")
-	contracts, err := reference.B(task)
+	solution, err := reference.B(task)
 	if err != nil {
 		return "", err
 	}
-	glue := fmt.Sprintf("package %s_test\n\nimport (\n\t\"testing\"\n\n\tfeature %q\n\t%q\n)\n\nfunc TestHidden(test *testing.T) { hidden.Run(test, %q, feature.NewService) }\n",
-		reference.Package(task.Name), module+"/checkout/arms/b/features/"+task.Name, module+"/checkout/hidden", task.ID)
-	for name, content := range map[string]string{"feature.json": string(spec) + "\n", "contracts.go": contracts} {
-		if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o644); err != nil {
+	specs := map[string]map[string]any{task.Name: task.Feature}
+	for name, spec := range task.Extra {
+		specs[name] = spec
+	}
+	imports, mounts := "", ""
+	for name, spec := range specs {
+		folder := filepath.Join(work, "checkout/arms/b/features", name)
+		if _, err := os.Stat(folder); err == nil {
+			return "", fmt.Errorf("an example already uses the folder %s", name)
+		}
+		if err := os.MkdirAll(folder, 0o755); err != nil {
 			return "", err
 		}
+		encoded, _ := json.MarshalIndent(spec, "", "  ")
+		for file, content := range map[string]string{"feature.json": string(encoded) + "\n", "contracts.go": solution[name]} {
+			if err := os.WriteFile(filepath.Join(folder, file), []byte(content), 0o644); err != nil {
+				return "", err
+			}
+		}
+		imports += fmt.Sprintf("\t%s %q\n", reference.Package(name), module+"/checkout/arms/b/features/"+name)
+		mounts += reference.Package(name) + ".Mount, "
 	}
+	folder := filepath.Join(work, "checkout/arms/b/features", task.Name)
+	// The glue: the hidden tests build the task's folders into one service.
+	glue := fmt.Sprintf("package %s_test\n\nimport (\n\t\"testing\"\n\n%s\t%q\n\t%q\n\t%q\n)\n\nfunc TestHidden(test *testing.T) {\n\thidden.Run(test, %q, func(deps platform.Dependencies) platform.Service { return factory.Build(deps, %s) })\n}\n",
+		reference.Package(task.Name), imports, module+"/checkout/arms/b/factory", module+"/checkout/hidden", module+"/checkout/platform", task.ID, mounts)
 	generate := exec.Command("go", "run", "./cmd/generate")
 	generate.Dir = filepath.Join(work, "checkout/arms/b")
 	if output, err := generate.CombinedOutput(); err != nil {

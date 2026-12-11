@@ -23,11 +23,28 @@ func define(family string, source string) {
 	}).Parse(source))
 }
 
-// B returns the contracts.go of way B's solution of a task.
-func B(task tasks.Task) (string, error) {
-	source := templates[task.Family]
+// B returns way B's solution of a task: the contracts.go of each feature folder, by folder name.
+func B(task tasks.Task) (map[string]string, error) {
+	solution := map[string]string{}
+	main, err := render(task.Family, task, task.Name)
+	if err != nil {
+		return nil, err
+	}
+	solution[task.Name] = main
+	for folder := range task.Extra {
+		extra, err := render(task.Family+"/extra", task, folder)
+		if err != nil {
+			return nil, err
+		}
+		solution[folder] = extra
+	}
+	return solution, nil
+}
+
+func render(name string, task tasks.Task, folder string) (string, error) {
+	source := templates[name]
 	if source == nil {
-		return "", fmt.Errorf("no reference for the family %s", task.Family)
+		return "", fmt.Errorf("no reference %s", name)
 	}
 	var params any
 	switch task.Family {
@@ -41,11 +58,13 @@ func B(task tasks.Task) (string, error) {
 		params = tasks.Decode[tasks.Delivery](task)
 	case "dead-letters":
 		params = tasks.Decode[tasks.Letters](task)
+	case "views":
+		params = tasks.Decode[tasks.Projected](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
 	var out bytes.Buffer
-	err := source.Execute(&out, map[string]any{"Package": Package(task.Name), "Task": task, "P": params})
+	err := source.Execute(&out, map[string]any{"Package": Package(folder), "Task": task, "P": params})
 	return out.String(), err
 }
 
@@ -54,6 +73,8 @@ func init() {
 	define("pessimistic", pessimistic)
 	define("delivery", delivery)
 	define("dead-letters", letters)
+	define("views", views)
+	define("views/extra", viewsRead)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -352,5 +373,69 @@ func Handle(ctx context.Context, env factory.Env, event Event) error {
 	record["{{.P.Field}}"] = event.Value
 	_, err = env.Tx.Put("{{.P.Table}}", event.Key, record, version)
 	return err
+}
+`
+
+const views = `package {{.Package}}
+
+type Event struct {
+	Key      string ` + "`json:\"{{.P.Key}}\"`" + `
+	Customer string ` + "`json:\"customer\"`" + `
+	Sequence int64  ` + "`json:\"sequence\"`" + `
+	Entry    string ` + "`json:\"{{.P.Entry}}\"`" + `
+}
+
+type View struct {
+	Key      string   ` + "`json:\"{{.P.Key}}\"`" + `
+	Customer string   ` + "`json:\"customer\"`" + `
+	Entries  []string ` + "`json:\"entries\"`" + `
+}
+
+func Order(event Event) (string, int64) { return event.Key, event.Sequence }
+
+func Project(view View, event Event) (View, error) {
+	view.Key, view.Customer = event.Key, event.Customer
+	view.Entries = append(view.Entries, event.Entry)
+	return view, nil
+}
+`
+
+const viewsRead = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID string ` + "`json:\"-\" path:\"id\"`" + `
+}
+
+type Resource struct {
+	Key      string   ` + "`json:\"{{.P.Key}}\"`" + `
+	Customer string   ` + "`json:\"customer\"`" + `
+	Entries  []string ` + "`json:\"entries\"`" + `
+}
+
+type Output struct {
+	Entries []string ` + "`json:\"entries\"`" + `
+}
+
+func Validate(input Input) error { return nil }
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error {
+	if resource.Key == "" {
+		return factory.NotFound("not found") // only early events so far: nothing to show yet
+	}
+	if caller.Has("support") || caller.UserID == resource.Customer {
+		return nil
+	}
+	return factory.Forbidden("this is another customer's {{.P.Noun}}")
+}
+
+func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+	return Output{Entries: resource.Entries}, nil
 }
 `

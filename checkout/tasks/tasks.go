@@ -16,14 +16,17 @@ import (
 
 // Task is one feature to build.
 type Task struct {
-	ID       string          `json:"id"`     // family-n
-	Family   string          `json:"family"` // the main concern
-	Name     string          `json:"name"`   // the feature's folder
-	Title    string          `json:"title"`
-	Concerns []string        `json:"concerns"`
-	Text     string          `json:"text"`    // task.md, for the agent
-	Feature  map[string]any  `json:"feature"` // way B's feature.json
-	Params   json.RawMessage `json:"params"`  // the family's numbers and names, for the hidden tests
+	ID       string         `json:"id"`     // family-n
+	Family   string         `json:"family"` // the main concern
+	Name     string         `json:"name"`   // the feature's folder
+	Title    string         `json:"title"`
+	Concerns []string       `json:"concerns"`
+	Text     string         `json:"text"`    // task.md, for the agent
+	Feature  map[string]any `json:"feature"` // way B's feature.json
+	// Extra holds way B's other feature folders of the task, by folder name: a projection's read route, for example.
+	// Way A writes the whole task in one package.
+	Extra  map[string]map[string]any `json:"extra,omitempty"`
+	Params json.RawMessage           `json:"params"` // the family's numbers and names, for the hidden tests
 }
 
 // Family makes its tasks.
