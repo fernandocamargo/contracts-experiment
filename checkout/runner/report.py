@@ -11,7 +11,7 @@ for line in open(os.path.join(runs, 'batches', sys.argv[1] + '.txt')):
         if summary.get('invalid'):
             invalid.append(f"{line.strip()}: {summary['invalid']}")
             continue
-        rows.setdefault(summary['task'], {})[summary['arm']] = summary
+        rows.setdefault((summary['model'], summary['task']), {})[summary['arm']] = summary
 def cell(summary):
     if not summary: return 'not run'
     tokens = summary['tokens'].get('input', 0) + summary['tokens'].get('output', 0)
@@ -20,11 +20,12 @@ def cell(summary):
     extra = f", {summary['rule_findings']} rule findings" if summary['rule_findings'] else ''
     extra += f", {len(summary['outside_changes'])} outside" if summary['outside_changes'] else ''
     return f"{summary['hidden_pass']}/{summary['hidden_total']}{flag}{build}, {summary['seconds']}s, {summary['lines_added']} lines, {tokens // 1000}K tokens{extra}"
-print(f"| Task | Way A | Way B | Way B+ |\n|---|---|---|---|")
+print(f"| Model | Task | Way A | Way B | Way B+ |\n|---|---|---|---|---|")
 totals = {'a': [0, 0, 0, 0, 0, 0], 'b': [0, 0, 0, 0, 0, 0], 'bp': [0, 0, 0, 0, 0, 0]}
-for task in sorted(rows):
-    print(f"| {task} | {cell(rows[task].get('a'))} | {cell(rows[task].get('b'))} | {cell(rows[task].get('bp'))} |")
-    for arm, summary in rows[task].items():
+for key in sorted(rows):
+    model, task = key
+    print(f"| {model} | {task} | {cell(rows[key].get('a'))} | {cell(rows[key].get('b'))} | {cell(rows[key].get('bp'))} |")
+    for arm, summary in rows[key].items():
         total = totals[arm]
         total[0] += 1; total[1] += summary['all_pass']; total[2] += summary['hidden_pass']; total[3] += summary['hidden_total']
         total[4] += summary['seconds']; total[5] += summary['tokens'].get('input', 0) + summary['tokens'].get('output', 0)

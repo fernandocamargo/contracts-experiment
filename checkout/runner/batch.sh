@@ -1,24 +1,29 @@
 #!/bin/bash
-# A batch of runs, one at a time, in a shuffled order: checkout/runner/batch.sh <name> <model> <seed> <task> [task ...]
-# Each task runs in every way of WAYS (default: a b bp). The run folders are listed in runs/checkout/batches/<name>.txt, for report.py.
+# A batch of runs, one at a time, in a shuffled order: checkout/runner/batch.sh <name> <models> <seed> <task> [task ...]
+# <models> is one model, or several separated by commas. Each task runs with every model, in every way of WAYS
+# (default: a b bp). The run folders are listed in runs/checkout/batches/<name>.txt, for report.py, with a timed log
+# beside it. The batch stops at the first run that the model's provider refused.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-NAME=$1; MODEL=$2; SEED=$3; shift 3
+NAME=$1; MODELS=$2; SEED=$3; shift 3
 LIST="$ROOT/runs/checkout/batches/$NAME.txt"
 mkdir -p "$(dirname "$LIST")"
 WAYS=${WAYS:-a b bp}
-PAIRS=$(for task in "$@"; do for way in $WAYS; do echo "$way $task"; done; done | python3 -I -c "
+RUNS=$(for model in ${MODELS//,/ }; do for task in "$@"; do for way in $WAYS; do echo "$way $model $task"; done; done; done | python3 -I -c "
 import sys, random
-pairs = [line.split() for line in sys.stdin if line.strip()]
-random.Random(int(sys.argv[1])).shuffle(pairs)
-print('\n'.join(' '.join(pair) for pair in pairs))" "$SEED")
-echo "$PAIRS" > "$LIST.order"
-while read -r arm task; do
-  line=$("$ROOT/checkout/runner/run.sh" "$arm" "$MODEL" "$task" 2>&1 | tail -1)
+runs = [line.split() for line in sys.stdin if line.strip()]
+random.Random(int(sys.argv[1])).shuffle(runs)
+print('\n'.join(' '.join(run) for run in runs))" "$SEED")
+echo "$RUNS" > "$LIST.order"
+echo "$(date '+%Y-%m-%d %H:%M:%S') start: $(echo "$RUNS" | wc -l | tr -d ' ') runs" >> "$LIST.log"
+while read -r way model task; do
+  line=$("$ROOT/checkout/runner/run.sh" "$way" "$model" "$task" 2>&1 | tail -1)
   echo "$line"
+  echo "$(date '+%Y-%m-%d %H:%M:%S') $line" >> "$LIST.log"
   echo "${line%%:*}" >> "$LIST"
   if [[ "$line" == *INVALID* ]]; then
     echo "The model's provider refused a run: the batch stops here. Runs after it would be invalid too."
     exit 2
   fi
-done <<< "$PAIRS"
+done <<< "$RUNS"
+echo "$(date '+%Y-%m-%d %H:%M:%S') done" >> "$LIST.log"
