@@ -40,13 +40,24 @@ for path in glob.glob(os.path.join(run, 'agent', '*.jsonl')):
     for line in open(path, encoding='utf-8', errors='replace'):
         try: walk(json.loads(line))
         except ValueError: pass
+# A run the model's provider refused (a usage limit, a rate limit, an outage) says nothing about the ways: it is
+# invalid, and the batch stops. The marks are the provider's own words in the transcripts.
+# Only the provider's own error events count, never the model's text (a task about rate limits mentions them).
+refusals = ('"type":"provider.free-limit"', 'FreeUsageLimitError', '"status":429', 'Error: Free usage limit', '"type":"provider.rate-limit"', '"type":"provider.unavailable"')
+invalid = ''
+for path in glob.glob(os.path.join(run, 'agent', '*')) + [os.path.join(run, 'agent.out')]:
+    try: text = open(path, encoding='utf-8', errors='replace').read()
+    except OSError: continue
+    for mark in refusals:
+        if mark in text: invalid = mark; break
+    if invalid: break
 summary = {
-    'arm': arm, 'model': model, 'task': task, 'agent_exit': int(status), 'builds': build == '0',
+    'arm': arm, 'model': model, 'task': task, 'invalid': invalid, 'agent_exit': int(status), 'builds': build == '0',
     'hidden_pass': len(expected) - len(failed), 'hidden_total': len(expected), 'all_pass': not failed and build == '0',
     'failed_checks': failed, 'rule_findings': len(findings), 'outside_changes': outside,
     'request_run': request_run, 'requested_contract': os.path.exists(os.path.join(run, 'REQUEST.md')),
     'lines_added': added, 'lines_removed': removed, 'seconds': int(seconds), 'tokens': dict(tokens),
 }
 json.dump(summary, open(os.path.join(run, 'summary.json'), 'w'), indent=1)
-print(f"{os.path.basename(run)}: build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
+print(f"{os.path.basename(run)}: {'INVALID (' + invalid + '), ' if invalid else ''}build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
       f"{' ALL' if summary['all_pass'] else ''}{(', REQUESTED' if summary['requested_contract'] else ', no request') if request_run else ''}, rule findings {len(findings)}, outside changes {len(outside)}, +{added}/-{removed} lines, {seconds}s")

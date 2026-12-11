@@ -3,11 +3,14 @@
 import json, os, sys
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 runs = os.path.join(root, 'runs', 'checkout')
-rows = {}
+rows, invalid = {}, []
 for line in open(os.path.join(runs, 'batches', sys.argv[1] + '.txt')):
     path = os.path.join(runs, line.strip(), 'summary.json')
     if line.strip() and os.path.exists(path):
         summary = json.load(open(path))
+        if summary.get('invalid'):
+            invalid.append(f"{line.strip()}: {summary['invalid']}")
+            continue
         rows.setdefault(summary['task'], {})[summary['arm']] = summary
 def cell(summary):
     if not summary: return 'not run'
@@ -28,3 +31,6 @@ for task in sorted(rows):
 for arm, (count, full, passed, checks, seconds, tokens) in totals.items():
     if count:
         print(f"\nWay {arm.upper()}: {full}/{count} tasks fully passed, {passed}/{checks} check groups, median-free totals: {seconds // 60} min, {tokens // 1000}K tokens")
+if invalid:
+    print(f"\n{len(invalid)} invalid runs (the provider refused them), left out:")
+    for each in invalid: print('- ' + each)

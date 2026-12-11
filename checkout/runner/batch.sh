@@ -16,4 +16,8 @@ while read -r arm task; do
   line=$("$ROOT/checkout/runner/run.sh" "$arm" "$MODEL" "$task" 2>&1 | tail -1)
   echo "$line"
   echo "${line%%:*}" >> "$LIST"
+  if [[ "$line" == *INVALID* ]]; then
+    echo "The model's provider refused a run: the batch stops here. Runs after it would be invalid too."
+    exit 2
+  fi
 done <<< "$PAIRS"
