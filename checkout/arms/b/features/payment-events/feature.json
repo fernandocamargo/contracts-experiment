@@ -1,0 +1,5 @@
+{
+  "kind": "consumer",
+  "topic": "provider.events",
+  "attempts": 3
+}

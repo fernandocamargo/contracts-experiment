@@ -24,6 +24,27 @@ Each feature is a folder with two files the team owns: `feature.json` says **wha
 
 **Projection:** `Project` applies each event once and in order; a replay gives the same view.
 
+## The vocabulary, as built
+
+The build (`cmd/generate`) holds one table of every contract (`cmd/generate/vocabulary.go`). The same table checks the contracts, writes the stubs, and will feed `REFERENCE.md`. A feature's `kind` and its settings decide which contracts it needs.
+
+| `feature.json` | The contracts the agent writes |
+|---|---|
+| `kind: http`, `work: steps` (the default) | `Validate`, `Authorize`, `Steps` |
+| `work: apply` (a version check) | `Validate`, `Authorize`, `Apply` |
+| `work: claim` (a lock) | `Validate`, `Authorize`, `Claim` |
+| `work: process` (background work, with `capacity`) | `Validate`, `Authorize`, `Process` |
+| `idempotent: true` | adds `Same` |
+| `optional: true` | adds `Optional` |
+| `kind: saga`, with `steps` and a `deadline` | `Validate`, `Authorize`, `Same`, `Begin`, `Step<Name>` and `Undo<Name>` for each step, `Finish` |
+| `kind: consumer` | `Identify`, `Handle` |
+| `kind: projection` | `Order`, `Project` |
+| any kind that calls a service or consumes | `Transient` and `Poison` when the defaults do not fit |
+
+Numbers are settings, not decisions: the rate limit (`allowance`), the buffer (`capacity`), the retry policy of each service (`calls`), the attempts before a dead letter, the saga's deadline. So `Allowance` and `Capacity` became settings in `feature.json`, not functions.
+
+The pipeline itself lives in the runtime (`factory/endpoint.go`), tested once. `zz_generated.go` is the feature's wiring: its settings and its contracts, handed to the runtime with their exact types. The build checks every contract's signature first, and names the decision and the right signature when one is wrong or missing.
+
 ## What the agent never writes
 
 HTTP handling, decoding, status codes for the rules, transactions, locks, version checks, idempotency storage, retries, backoff, the breaker, rate limits, buffers, acknowledgements, dead letters, trace ids, logs, time, tenant scoping.

@@ -1,0 +1,7 @@
+{
+  "route": "POST /events/{id}/seats/hold",
+  "roles": ["customer"],
+  "status": 201,
+  "resource": {"table": "events", "param": "id"},
+  "work": "claim"
+}

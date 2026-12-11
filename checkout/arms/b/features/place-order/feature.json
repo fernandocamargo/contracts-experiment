@@ -1,0 +1,14 @@
+{
+  "kind": "saga",
+  "route": "POST /orders",
+  "roles": ["customer"],
+  "status": 201,
+  "deadline": "10s",
+  "steps": [
+    {"name": "price", "calls": "catalogue"},
+    {"name": "fraud", "calls": "fraud"},
+    {"name": "reserve", "calls": "inventory", "undo": true},
+    {"name": "authorize", "after": ["price", "fraud", "reserve"], "calls": "provider", "undo": true},
+    {"name": "ship", "after": ["authorize"], "calls": "carrier", "undo": true}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "route": "POST /imports",
+  "roles": ["partner"],
+  "allowance": {"rate": 1, "burst": 5},
+  "work": "process",
+  "capacity": {"waiting": 10, "workers": 1}
+}

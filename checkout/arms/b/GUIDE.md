@@ -1,3 +1,5 @@
+> **Superseded** by the vocabulary in `DESIGN.md` and, next, `REFERENCE.md`. `Allowance` and `Capacity` are settings in `feature.json`, and sagas, projections and background work have contracts of their own.
+
 # How features are written here (one page)
 
 **You do not write plumbing.** No HTTP handling, no transactions, no retries, no locks, no queue acknowledgements, no logs. The build writes all of that for every feature, the same way every time.

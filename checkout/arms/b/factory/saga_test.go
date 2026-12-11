@@ -68,9 +68,9 @@ func policy(dependency string) Policy {
 }
 
 // orderSaga: price, fraud and reserve run in parallel; authorize waits for all three; label waits for authorize.
-func orderSaga(world *memory.World, hooks *hooks, finish func(tx platform.Tx, id string, state placement) (int, any, error)) Saga[placement] {
+func orderSaga(world *memory.World, hooks *hooks, finish func(_ context.Context, tx platform.Tx, id string, state placement) (int, any, error)) Saga[placement] {
 	if finish == nil {
-		finish = func(tx platform.Tx, id string, state placement) (int, any, error) {
+		finish = func(_ context.Context, tx platform.Tx, id string, state placement) (int, any, error) {
 			if _, err := tx.Put("orders", id, state, platform.Absent); err != nil {
 				return 0, nil, err
 			}
@@ -153,7 +153,7 @@ type fixture struct {
 	runner  *Runner[placement]
 }
 
-func newFixture(test *testing.T, finish func(platform.Tx, string, placement) (int, any, error)) fixture {
+func newFixture(test *testing.T, finish func(context.Context, platform.Tx, string, placement) (int, any, error)) fixture {
 	test.Helper()
 	world := memory.NewWorld()
 	runtime := New(world.Dependencies())
@@ -198,7 +198,7 @@ func (fixture *fixture) status(tenant string, key string) sagaRecord {
 
 func TestRegisterRejectsABrokenGraph(test *testing.T) {
 	do := func(context.Context, *struct{}) error { return nil }
-	finish := func(platform.Tx, string, struct{}) (int, any, error) { return 200, nil, nil }
+	finish := func(context.Context, platform.Tx, string, struct{}) (int, any, error) { return 200, nil, nil }
 	cases := map[string][]Step[struct{}]{
 		"not a step": {{Name: "a", Do: do}, {Name: "b", After: []string{"c"}, Do: do}},
 		"wait for":   {{Name: "a", After: []string{"c"}, Do: do}, {Name: "b", After: []string{"a"}, Do: do}, {Name: "c", After: []string{"b"}, Do: do}},
@@ -212,7 +212,7 @@ func TestRegisterRejectsABrokenGraph(test *testing.T) {
 		}
 	}
 	_, err := Register(New(memory.NewWorld().Dependencies()), Saga[int]{Name: "s", Deadline: time.Second,
-		Steps: []Step[int]{{Name: "a", Do: func(context.Context, *int) error { return nil }}}, Finish: func(platform.Tx, string, int) (int, any, error) { return 200, nil, nil }})
+		Steps: []Step[int]{{Name: "a", Do: func(context.Context, *int) error { return nil }}}, Finish: func(context.Context, platform.Tx, string, int) (int, any, error) { return 200, nil, nil }})
 	if err == nil {
 		test.Error("a state that is not a struct was accepted")
 	}
@@ -566,7 +566,7 @@ func TestTheUndosFinishWhenTheClientGoesAway(test *testing.T) {
 }
 
 func TestRecoverUndoesARunThatCrashedInFinishAfterItsDeadline(test *testing.T) {
-	fixture := newFixture(test, func(platform.Tx, string, placement) (int, any, error) { panic("crash") })
+	fixture := newFixture(test, func(context.Context, platform.Tx, string, placement) (int, any, error) { panic("crash") })
 	if !crashes(func() { fixture.run(context.Background(), "acme", "k1") }) {
 		test.Fatal("no crash")
 	}
@@ -593,7 +593,7 @@ func TestNoStepStartsAfterAFailure(test *testing.T) {
 			{Name: "b", Do: func(context.Context, *placement) error { <-failed; time.Sleep(10 * time.Millisecond); return nil }},
 			{Name: "c", After: []string{"b"}, Do: func(context.Context, *placement) error { later.Add(1); return nil }},
 		},
-		Finish: func(platform.Tx, string, placement) (int, any, error) { return 200, nil, nil }})
+		Finish: func(context.Context, platform.Tx, string, placement) (int, any, error) { return 200, nil, nil }})
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -654,7 +654,7 @@ func TestTwoParallelStepsThatChangeTheSameFieldFail(test *testing.T) {
 	}
 	runner, err := Register(runtime, Saga[placement]{Name: "clash", Deadline: time.Second,
 		Steps:  []Step[placement]{{Name: "a", Do: write(1)}, {Name: "b", Do: write(2)}},
-		Finish: func(platform.Tx, string, placement) (int, any, error) { return 200, nil, nil }})
+		Finish: func(context.Context, platform.Tx, string, placement) (int, any, error) { return 200, nil, nil }})
 	if err != nil {
 		test.Fatal(err)
 	}

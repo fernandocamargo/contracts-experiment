@@ -45,7 +45,7 @@ type Saga[S any] struct {
 	Steps    []Step[S]
 	// Finish runs after the last step, in one transaction scoped to the tenant: it writes the result and publishes
 	// the events (the outbox). Its answer is stored with the saga, so a repeat returns it. An error undoes the steps.
-	Finish func(tx platform.Tx, id string, state S) (int, any, error)
+	Finish func(ctx context.Context, tx platform.Tx, id string, state S) (int, any, error)
 }
 
 // Saga states, as stored.
@@ -370,9 +370,10 @@ func (runner *Runner[S]) finish(ctx context.Context, record *sagaRecord) (int, j
 	}
 	var status int
 	var answer json.RawMessage
+	ctx = context.WithValue(ctx, tenantContext{}, record.Tenant)
 	err = runner.runtime.Deps.Store.Transaction(ctx, func(raw platform.Tx) error {
 		tx := platform.Scoped(raw, record.Tenant)
-		code, body, err := runner.saga.Finish(tx, record.ID, state)
+		code, body, err := runner.saga.Finish(ctx, tx, record.ID, state)
 		if err != nil {
 			return err
 		}
