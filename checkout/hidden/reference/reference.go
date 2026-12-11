@@ -72,6 +72,8 @@ func render(name string, task tasks.Task, folder string) (string, error) {
 		params = tasks.Decode[tasks.Transfer](task)
 	case "authorization":
 		params = tasks.Decode[tasks.Permit](task)
+	case "tracing":
+		params = tasks.Decode[tasks.Trace](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -93,6 +95,7 @@ func init() {
 	define("breaker", breakerSolution)
 	define("atomicity", atomicity)
 	define("authorization", authorization)
+	define("tracing", tracing)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -808,3 +811,168 @@ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input)
 	return Output{ID: input.ID, Status: "{{.P.To}}"}, nil
 }
 `
+
+const tracing = `package {{.Package}}
+{{if eq .P.Variant "quote"}}
+import (
+	"context"
+	"regexp"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	SKU     string ` + "`json:\"-\" query:\"sku\"`" + `
+	Country string ` + "`json:\"-\" query:\"country\"`" + `
+}
+
+type Output struct {
+	SKU   string         ` + "`json:\"sku\"`" + `
+	Price platform.Money ` + "`json:\"price\"`" + `
+	Tax   platform.Money ` + "`json:\"tax\"`" + `
+	Total platform.Money ` + "`json:\"total\"`" + `
+}
+
+var country = regexp.MustCompile("^[A-Z]{2}$")
+
+func Validate(input Input) error {
+	if input.SKU == "" {
+		return platform.FieldError{Field: "sku", Message: "is required"}
+	}
+	if !country.MatchString(input.Country) {
+		return platform.FieldError{Field: "country", Message: "must be two capital letters"}
+	}
+	return nil
+}
+
+func Authorize(caller platform.Identity, input Input) error { return nil }
+
+func unavailable(err error) error {
+	if err != nil {
+		return factory.Status{Code: 503, Message: "a service this needs is unavailable; try again later"}
+	}
+	return nil
+}
+
+func Steps(ctx context.Context, env factory.Env, input Input) (Output, error) {
+	price, err := env.Catalogue.Price(ctx, input.SKU)
+	if err != nil {
+		return Output{}, unavailable(err)
+	}
+	tax, err := env.Catalogue.Tax(ctx, input.Country, price)
+	if err != nil {
+		return Output{}, unavailable(err)
+	}
+	total := platform.Money{Amount: price.Amount + tax.Amount, Currency: price.Currency}
+	return Output{SKU: input.SKU, Price: price, Tax: tax, Total: total}, nil
+}
+{{else if eq .P.Variant "pickup"}}
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID string ` + "`json:\"-\" path:\"id\"`" + `
+}
+
+type Resource struct {
+	ID      string           ` + "`json:\"id\"`" + `
+	Status  string           ` + "`json:\"status\"`" + `
+	Address platform.Address ` + "`json:\"address\"`" + `
+	LabelID string           ` + "`json:\"labelId,omitempty\"`" + `
+}
+
+type Output struct {
+	PickupID string ` + "`json:\"pickupId\"`" + `
+	LabelID  string ` + "`json:\"labelId\"`" + `
+}
+
+func Validate(input Input) error { return nil }
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error { return nil }
+
+func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+	if resource.Status != "ready" {
+		return Output{}, factory.Conflict("the pickup is not ready")
+	}
+	label, err := env.Carrier.Label(ctx, resource.ID, resource.Address)
+	if err != nil {
+		return Output{}, err
+	}
+	resource.Status, resource.LabelID = "confirmed", label.ID
+	if _, err := env.Tx.Put("pickups", resource.ID, resource, platform.Any); err != nil {
+		return Output{}, err
+	}
+	output := Output{PickupID: resource.ID, LabelID: label.ID}
+	return output, env.Publish("pickup.confirmed", output)
+}
+{{else}}
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+{{if eq .P.Variant "fulfil"}}
+type Event struct {
+	EventID  string ` + "`json:\"eventId\"`" + `
+	OrderID  string ` + "`json:\"orderId\"`" + `
+	SKU      string ` + "`json:\"sku\"`" + `
+	Quantity int    ` + "`json:\"quantity\"`" + `
+}
+
+type row struct {
+	OrderID       string ` + "`json:\"orderId\"`" + `
+	ReservationID string ` + "`json:\"reservationId\"`" + `
+}
+
+func Identify(event Event) string { return event.EventID }
+
+func Handle(ctx context.Context, env factory.Env, event Event) error {
+	if event.OrderID == "" || event.SKU == "" || event.Quantity < 1 || event.Quantity > 50 {
+		return platform.FieldError{Field: "event", Message: "needs an order, a sku and a quantity from 1 to 50"}
+	}
+	reservation, err := env.Inventory.Reserve(ctx, event.OrderID, event.SKU, event.Quantity)
+	if err != nil {
+		return err
+	}
+	done := row{event.OrderID, reservation.ID}
+	if _, err := env.Tx.Put("fulfilments", event.OrderID, done, platform.Any); err != nil {
+		return err
+	}
+	return env.Publish("fulfilment.requested", done)
+}
+{{else}}
+type Event struct {
+	EventID   string         ` + "`json:\"eventId\"`" + `
+	ReturnID  string         ` + "`json:\"returnId\"`" + `
+	PaymentID string         ` + "`json:\"paymentId\"`" + `
+	Amount    platform.Money ` + "`json:\"amount\"`" + `
+}
+
+type row struct {
+	ReturnID string ` + "`json:\"returnId\"`" + `
+	RefundID string ` + "`json:\"refundId\"`" + `
+}
+
+func Identify(event Event) string { return event.EventID }
+
+func Handle(ctx context.Context, env factory.Env, event Event) error {
+	if event.ReturnID == "" || event.PaymentID == "" || event.Amount.Amount <= 0 || len(event.Amount.Currency) != 3 {
+		return platform.FieldError{Field: "event", Message: "needs a return, a payment and an amount"}
+	}
+	receipt, err := env.Provider.Refund(ctx, event.PaymentID, event.Amount)
+	if err != nil {
+		return err
+	}
+	done := row{event.ReturnID, receipt.ID}
+	if _, err := env.Tx.Put("refunds", event.ReturnID, done, platform.Any); err != nil {
+		return err
+	}
+	return env.Publish("refund.sent", done)
+}
+{{end}}{{end}}`
