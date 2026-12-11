@@ -93,9 +93,10 @@ case "$AGENT" in
       (cd "$WORK" && opencode run --model "$MODEL" --auto --standalone --archived --format json "$(cat "$RUN/spec.md")" > "$RUN/agent/transcript.jsonl" 2> "$RUN/agent.out") & AGENTPID=$!
       GRACE=0
     fi
-    ( sleep $((LIMIT + GRACE)); kill -TERM $AGENTPID 2>/dev/null; pkill -TERM -P $AGENTPID 2>/dev/null ) & WATCH=$!
+    # The watcher stops a run past its budget. Its sleep must not hold the run's output open after the agent ends.
+    ( sleep $((LIMIT + GRACE)); kill -TERM $AGENTPID 2>/dev/null; pkill -TERM -P $AGENTPID 2>/dev/null ) > /dev/null 2>&1 & WATCH=$!
     wait $AGENTPID; STATUS=$?
-    kill $WATCH 2>/dev/null ;;
+    pkill -P $WATCH 2>/dev/null; kill $WATCH 2>/dev/null; wait $WATCH 2>/dev/null ;;
   reference)
     [ "$ARM" = b ] || { echo "AGENT=reference is for way B"; exit 1; }
     "$TASKS" reference-b "$TASK" "$WORK/checkout/arms/b/features" ;;
