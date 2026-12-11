@@ -68,6 +68,9 @@ if arm == 'bp':
     for kind in ("edit", "write"):
         config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
+if arm == 'b':
+    # Bare way B's one OpenCode call stops at 30 model steps, as the loops of ways A and B+ stop at 30 turns (#1395).
+    config["agent"] = {"build": {"steps": 30}}
 config["provider"] = shared["provider"]
 # The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
 config["provider"]["ollama"]["models"].update({
