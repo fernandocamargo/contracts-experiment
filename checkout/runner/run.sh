@@ -141,15 +141,12 @@ END=$(date +%s)
 
 # The experiment's checks.
 for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$folder/REQUEST.md" "$RUN/REQUEST.md"; done
-if [ "$ARM" != a ]; then
-  # Way B's build is the generator, then the compiler: what the team's CI would run.
-  (cd "$WORK/checkout/arms/b" && go run ./cmd/generate > "$RUN/generate.txt" 2>&1)
-fi
+# Ways B and B+ are judged on the files their agent left, as way A is: the runner does not run the generator again
+# (the audit of way B, decided by the author, #1395). An agent that never ran it leaves stale wiring, and pays for it.
 (cd "$WORK" && git add -A && git diff --cached --numstat -- "${OWNED[@]}" ':!*zz_generated.go' ':!*_test.go' > "$RUN/diff.numstat" \
   && git diff --cached -- "${OWNED[@]}" ':!*zz_generated.go' > "$RUN/diff.patch" \
   && git diff --cached --name-only | grep -Ev "$ALLOWED" > "$RUN/outside.txt")
 (cd "$WORK" && go build ./... > "$RUN/build.txt" 2>&1); BUILD=$?
-if [ "$ARM" != a ] && [ -s "$RUN/generate.txt" ] && grep -q "the build stopped" "$RUN/generate.txt"; then BUILD=1; fi
 mkdir -p "$WORK/checkout/zzcheck"
 cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$WORK/checkout/"
 "$TASKS" glue "$ARM" "$TASK" "$WORK/checkout/zzcheck/hidden_test.go"
