@@ -189,4 +189,5 @@ cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$WORK/checkout/"
 EXISTING=(); for folder in "${OWNED[@]}"; do [ -d "$WORK/$folder" ] && EXISTING+=("$WORK/$folder"); done
 if [ ${#EXISTING[@]} -gt 0 ]; then "$ROOT/runs/bin/checkout-rules" "${EXISTING[@]}" > "$RUN/rules.txt" 2>&1; else : > "$RUN/rules.txt"; fi
 REQUESTS=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;t=json.load(sys.stdin);p=t.get('params') or {};print('1' if t['family']=='growth' and p.get('first') else '0')")
+python3 -I "$ROOT/checkout/runner/tests_record.py" "$RUN" "$TASK" || true  # for the visualization only (#1415)
 python3 -I "$ROOT/checkout/runner/score.py" "$RUN" "$ARM" "$MODEL" "$TASK" "$STATUS" "$BUILD" "$((END - START))" "$REQUESTS"

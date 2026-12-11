@@ -64,6 +64,32 @@ START_TS="$(date +%s)"
 TURNS_USED=0
 SPEC_TEXT="$(cat "${SPEC_FILE}")"
 
+# Telemetry for the visualization (#1415), the same format as way A's: loop-events.ndjson from the loop, and
+# hook-events.ndjson from the after-edit plugin, which finds the folder through HARNESS_EVENTS_DIR. The model sees none
+# of it.
+EVENTS="${OUTPUT_DIR}/loop-events.ndjson"
+export HARNESS_EVENTS_DIR="${OUTPUT_DIR}"
+emit() {
+  python3 -I -c 'import json, sys, time
+event = {"ts_ms": int(time.time() * 1000)}
+event.update(json.loads(sys.argv[1]))
+open(sys.argv[2], "a").write(json.dumps(event) + "\n")' "$1" "${EVENTS}" || true
+}
+CHECK_ROUND=0
+# run_check runs check.sh once, keeps its output as check-round-N.log, and copies it to the given log.
+run_check() {
+  local log="$1" rc=0 begin
+  CHECK_ROUND=$(( CHECK_ROUND + 1 ))
+  begin="$(python3 -I -c 'import time; print(int(time.time() * 1000))')"
+  emit "{\"event\": \"check_start\", \"round\": ${CHECK_ROUND}}"
+  ./checkout/arms/b/plus/scripts/check.sh >"${OUTPUT_DIR}/check-round-${CHECK_ROUND}.log" 2>&1 || rc=$?
+  cp "${OUTPUT_DIR}/check-round-${CHECK_ROUND}.log" "${log}"
+  emit "{\"event\": \"check_finish\", \"round\": ${CHECK_ROUND}, \"exit\": ${rc}, \"ms\": $(( $(python3 -I -c 'import time; print(int(time.time() * 1000))') - begin )), \"log\": \"check-round-${CHECK_ROUND}.log\"}"
+  return "${rc}"
+}
+trap 'emit "{\"event\": \"run_finish\", \"exit\": $?, \"total_turns\": ${TURNS_USED}}"' EXIT
+emit "$(python3 -I -c 'import json, sys; print(json.dumps({"event": "run_start", "way": "B+", "model": sys.argv[1], "timeout_sec": int(sys.argv[2]), "max_turns": int(sys.argv[3])}))' "${MODEL}" "${TIMEOUT_SEC}" "${MAX_TURNS}")"
+
 # Mandatory protocol working instruction (research/protocol.md §7).
 BASE_INSTRUCTION="Work with your tools now: read the files you need, edit the code, and run the build. Do not stop to describe a plan. Do not stop until the build passes."
 
@@ -216,6 +242,7 @@ run_opencode_phase() {
   cmd+=("${prompt}")
 
   local rc=0
+  emit "{\"event\": \"phase_start\", \"phase\": \"${phase_name}\", \"steps\": ${rem_turns}, \"remaining_sec\": ${rem_sec}}"
   run_with_timeout "${rem_sec}" "${cmd[@]}" >"${log_file}" 2>"${OUTPUT_DIR}/${phase_name}.stderr" || rc=$?
 
   local phase_turns=1
@@ -223,6 +250,7 @@ run_opencode_phase() {
     phase_turns="$(count_jsonl_turns "${log_file}")"
   fi
   TURNS_USED=$(( TURNS_USED + phase_turns ))
+  emit "{\"event\": \"phase_finish\", \"phase\": \"${phase_name}\", \"exit\": ${rc}, \"turns\": ${phase_turns}, \"total_turns\": ${TURNS_USED}}"
   echo "[way-b+] Finished ${phase_name} (exit=${rc}, phase_turns=${phase_turns}, total_turns=${TURNS_USED}/${MAX_TURNS}, log=${log_file})"
   return "${rc}"
 }
@@ -250,7 +278,7 @@ run_opencode_phase "phase1-build" "${PHASE1_PROMPT}" || true
 # --- Phase 2: Fresh-Context Self-Healing Repair Loop (Survey §2.1 & §2.14) ---
 CHECK_LOG="${OUTPUT_DIR}/check.log"
 REPAIR_ROUND=0
-while ! ./checkout/arms/b/plus/scripts/check.sh >"${CHECK_LOG}" 2>&1; do
+while ! run_check "${CHECK_LOG}"; do
   if (( REPAIR_ROUND >= MAX_REPAIRS )); then
     echo "[way-b+] Exhausted ${MAX_REPAIRS} repair rounds. Latest check output:"
     cat "${CHECK_LOG}"
@@ -292,5 +320,8 @@ echo "[way-b+] Checks passed after Phase 1 + ${REPAIR_ROUND} repair round(s) (tu
 # and the first full run after the polish showed three wrong findings, each against the reference.
 
 # Final authoritative check
-./checkout/arms/b/plus/scripts/check.sh
+FINAL=0
+run_check "${OUTPUT_DIR}/check-final.log" || FINAL=$?
+cat "${OUTPUT_DIR}/check-final.log"
+(( FINAL == 0 )) || exit "${FINAL}"
 echo "[way-b+] Run complete (turns=${TURNS_USED}/${MAX_TURNS}). Transcripts saved in: ${OUTPUT_DIR}"

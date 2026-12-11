@@ -7,6 +7,7 @@
 // before any plugin runs (F2, test T4).
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -32,32 +33,37 @@ export function cap(text: string): string {
   return kept.join("\n");
 }
 
-export async function check(directory: string, command: string, args: string[], label: string): Promise<string | null> {
+type Step = { name: string; ms: number; ok: boolean };
+
+export async function check(directory: string, command: string, args: string[], label: string, steps: Step[] = []): Promise<string | null> {
+  const begin = Date.now();
   try {
     await execute(command, args, { cwd: directory, timeout: TIMEOUT });
+    steps.push({ name: label, ms: Date.now() - begin, ok: true });
     return null;
   } catch (error) {
+    steps.push({ name: label, ms: Date.now() - begin, ok: false });
     const failure = error as { stdout?: string; stderr?: string; message?: string };
     const output = `${failure.stdout ?? ""}${failure.stderr ?? ""}`.trim() || (failure.message ?? "");
     return `${label} FAILED:\n${cap(output)}`;
   }
 }
 
-export async function checkContracts(directory: string, files: string[]): Promise<string> {
-  const generated = await check(path.join(directory, "checkout/arms/b"), "go", ["generate", "./features"], "go generate ./features");
+export async function checkContracts(directory: string, files: string[], steps: Step[] = []): Promise<string> {
+  const generated = await check(path.join(directory, "checkout/arms/b"), "go", ["generate", "./features"], "go generate ./features", steps);
   if (generated) return generated;
-  const built = await check(directory, "go", ["build", "./..."], "go build ./...");
+  const built = await check(directory, "go", ["build", "./..."], "go build ./...", steps);
   if (built) return built;
   // An edited test file: compile its package's tests too, so a test's syntax error shows at once (#1407).
   const tests = [...new Set(files.filter((file) => file.endsWith("_test.go")).map((file) => `./${path.dirname(file)}`))];
   if (tests.length > 0) {
-    const compiled = await check(directory, "go", ["test", "-run", "^$", ...tests], "go test -run ^$");
+    const compiled = await check(directory, "go", ["test", "-run", "^$", ...tests], "go test -run ^$", steps);
     if (compiled) return compiled;
   }
   const binary = path.join(directory, ".opencode", "bin", "contractcheck");
   const linted = existsSync(binary)
-    ? await check(directory, binary, ["checkout/arms/b/features"], "contractcheck")
-    : await check(directory, "go", ["run", "./checkout/arms/b/plus/contractcheck", "checkout/arms/b/features"], "contractcheck");
+    ? await check(directory, binary, ["checkout/arms/b/features"], "contractcheck", steps)
+    : await check(directory, "go", ["run", "./checkout/arms/b/plus/contractcheck", "checkout/arms/b/features"], "contractcheck", steps);
   return linted ?? "go generate: OK | go build: OK | contractcheck: 0 findings";
 }
 
@@ -84,6 +90,16 @@ export function append(event: ToolEvent, report: string): void {
   event.result = { ...result, content: [...content, { type: "text", text: `\n[harness post-edit check]\n${report}` }] };
 }
 
+// One line for each after-edit check, for the visualization (#1415), in the format both ways share. The loop names the
+// folder in HARNESS_EVENTS_DIR. Nothing here reaches the model, and a failed write changes nothing.
+export async function record(tool: string, files: string[], steps: Step[], report: string): Promise<void> {
+  const folder = process.env.HARNESS_EVENTS_DIR;
+  if (!folder) return;
+  const rules = [...new Set([...report.matchAll(/\[([RB]\d{2})\]/g)].map((match) => match[1]))];
+  const line = { ts_ms: Date.now(), tool, files, steps, ok: steps.every((step) => step.ok), rules, lines: report.split("\n").length };
+  await appendFile(path.join(folder, "hook-events.ndjson"), JSON.stringify(line) + "\n").catch(() => undefined);
+}
+
 export default {
   id: "way-b-plus.check-after-edit",
   async setup(context: Context) {
@@ -91,7 +107,11 @@ export default {
     await context.tool.hook("execute.after", async (event) => {
       if (event.status !== "completed") return;
       const files = goFiles(event, directory);
-      if (files.length > 0) append(event, await checkContracts(directory, files));
+      if (files.length === 0) return;
+      const steps: Step[] = [];
+      const report = await checkContracts(directory, files, steps);
+      append(event, report);
+      await record(event.tool, files, steps, report);
     });
   },
 };
