@@ -63,7 +63,7 @@ func checkUpdate(test *testing.T, task tasks.Task, build Build) {
 			expect(test, "a role that may not call", send(service, other, "x1", body(valid), `"1"`, "t-403"), http.StatusForbidden)
 		}
 		if update.OwnerOnly {
-			expect(test, "a customer who does not own it", send(service, "token-bruno", "x1", body(valid), `"1"`, "t-owner"), http.StatusForbidden)
+			notOwner(test, "a customer who does not own it", send(service, "token-bruno", "x1", body(valid), `"1"`, "t-owner"))
 		}
 		expect(test, "a record of another tenant", send(service, caller, "x2", body(valid), `"1"`, "t-404"), http.StatusNotFound)
 		expect(test, "a record that does not exist", send(service, caller, "x9", body(valid), `"1"`, "t-missing"), http.StatusNotFound)
@@ -82,7 +82,7 @@ func checkUpdate(test *testing.T, task tasks.Task, build Build) {
 			expect(test, what, answer, http.StatusBadRequest)
 			safe(test, what, answer)
 		}
-		expect(test, "no If-Match", send(service, caller, "x1", body(valid), "", "t-428"), http.StatusPreconditionRequired)
+		expectOneOf(test, "no If-Match", send(service, caller, "x1", body(valid), "", "t-428"), http.StatusPreconditionRequired, http.StatusBadRequest)
 		if _, version := stored(world, "acme|x1"); version != 1 {
 			test.Error("an invalid request changed the record")
 		}

@@ -96,7 +96,7 @@ func checkViews(test *testing.T, task tasks.Task, build Build) {
 		answer := read(test, service, "", "o1", "t-3")
 		expect(test, "no token", answer, http.StatusUnauthorized)
 		safe(test, "no token", answer)
-		expect(test, "another customer", read(test, service, "token-bruno", "o1", "t-4"), http.StatusForbidden)
+		notOwner(test, "another customer", read(test, service, "token-bruno", "o1", "t-4"))
 		expect(test, "support staff", read(test, service, "token-support", "o1", "t-5"), http.StatusOK)
 		expect(test, "a view of another tenant", read(test, service, "token-ana", "o2", "t-6"), http.StatusNotFound)
 		expect(test, "a view that does not exist", read(test, service, "token-ana", "o9", "t-7"), http.StatusNotFound)

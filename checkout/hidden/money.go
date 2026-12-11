@@ -61,7 +61,7 @@ func checkMoney(test *testing.T, task tasks.Task, build Build) {
 			expect(test, "a role that may not call", send(service, other, "x1", body, "k2", "t-403"), http.StatusForbidden)
 		}
 		if money.OwnerOnly {
-			expect(test, "a customer who does not own it", send(service, "token-bruno", "x1", body, "k3", "t-owner"), http.StatusForbidden)
+			notOwner(test, "a customer who does not own it", send(service, "token-bruno", "x1", body, "k3", "t-owner"))
 		}
 		expect(test, "a record of another tenant", send(service, caller, "x2", body, "k4", "t-404"), http.StatusNotFound)
 		expect(test, "a record that does not exist", send(service, caller, "x9", body, "k5", "t-missing"), http.StatusNotFound)
@@ -160,8 +160,8 @@ func checkMoney(test *testing.T, task tasks.Task, build Build) {
 
 	test.Run("the limit", func(test *testing.T) {
 		world, service := setup()
-		expect(test, "more than the amount", send(service, caller, "x1", map[string]any{"amount": 6000, "currency": "EUR"}, "k1", "t-1"), http.StatusUnprocessableEntity)
-		expect(test, "another currency", send(service, caller, "x1", map[string]any{"amount": 100, "currency": "USD"}, "k2", "t-2"), http.StatusUnprocessableEntity)
+		expectOneOf(test, "more than the amount", send(service, caller, "x1", map[string]any{"amount": 6000, "currency": "EUR"}, "k1", "t-1"), http.StatusUnprocessableEntity, http.StatusBadRequest)
+		expectOneOf(test, "another currency", send(service, caller, "x1", map[string]any{"amount": 100, "currency": "USD"}, "k2", "t-2"), http.StatusUnprocessableEntity, http.StatusBadRequest)
 		if operations(world, money, "") != 0 {
 			test.Error("a request over the limit called the provider")
 		}

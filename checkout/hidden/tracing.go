@@ -162,7 +162,7 @@ func checkTrace(test *testing.T, task tasks.Task, build Build) {
 			expect(test, "no sku", request(test, service, "GET", "/quotes?country=DE", "token-ana", nil), http.StatusBadRequest)
 			expect(test, "a bad country", request(test, service, "GET", "/quotes?sku=a&country=de", "token-ana", nil), http.StatusBadRequest)
 			world.Catalogue.Taxes.Always = platform.ErrRejected
-			expect(test, "the tax refused", request(test, service, "GET", "/quotes?sku=a&country=DE", "token-ana", nil), http.StatusServiceUnavailable)
+			expectOneOf(test, "the tax refused", request(test, service, "GET", "/quotes?sku=a&country=DE", "token-ana", nil), http.StatusServiceUnavailable, http.StatusUnprocessableEntity)
 		case "pickup":
 			expect(test, "a customer", request(test, service, "POST", "/pickups/k1/confirm", "token-ana", map[string]any{}), http.StatusForbidden)
 			expect(test, "a pickup of another tenant", request(test, service, "POST", "/pickups/k1/confirm", "token-globex-support", map[string]any{}), http.StatusNotFound)

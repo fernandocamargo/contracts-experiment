@@ -99,8 +99,10 @@ exports:
 
     func NewService(deps platform.Dependencies) platform.Service
 
-Follow every rule in checkout/TEAM-RULES.md. Each delivery and each request gives one log line, with its trace id
-and its tenant.
+Follow every rule in checkout/TEAM-RULES.md. A message without a tenant, or whose body is not the event's JSON, goes
+to the dead letter queue at once. The reason of a dead letter never holds an internal error text. Each delivery and
+each request gives one log line, with its trace id, and its tenant in the field "tenant". An error answer is JSON:
+{"error": "<a message for the caller>"}.
 `, title, projected.Topic, projected.Key, projected.Entry, projected.Key, projected.Noun, projected.Noun, projected.Noun, projected.Entry,
 		projected.Key, projected.Noun, projected.View, projected.Entry, projected.Key, projected.Route(), projected.Noun, capital(an(projected.Noun)))
 }

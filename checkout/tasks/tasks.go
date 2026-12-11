@@ -159,7 +159,12 @@ Write the feature as one Go package in the feature's folder. The package exports
     func NewService(deps platform.Dependencies) platform.Service
 
 Follow every rule in checkout/TEAM-RULES.md. The rules about identity, tenants, errors, traces and logs apply to
-every feature, also when this text does not repeat them.
+every feature, also when this text does not repeat them. In particular:
+
+- An error answer is JSON: {"error": "<a message for the caller>"}.
+- A body that is not valid JSON, or a field of the wrong type, gets 400.
+- A failure of the store gets an answer of 500 or more, and changes nothing.
+- The one log line of a request has the trace id, and the tenant in the field "tenant".
 `
 
 // an puts "a" or "an" before a noun.

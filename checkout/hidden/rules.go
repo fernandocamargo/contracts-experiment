@@ -86,7 +86,7 @@ func checkTransfer(test *testing.T, task tasks.Task, build Build) {
 			expect(test, "a role that may not move", send(service, other, move("a1", "a2", 10), "t-2"), http.StatusForbidden)
 		}
 		if transfer.OwnerOnly {
-			expect(test, "a customer moving from another's row", send(service, "token-bruno", move("a1", "a2", 10), "t-3"), http.StatusForbidden)
+			notOwner(test, "a customer moving from another's row", send(service, "token-bruno", move("a1", "a2", 10), "t-3"))
 		}
 		for what, body := range map[string]any{
 			"amount 0": move("a1", "a2", 0), "too large": move("a1", "a2", transfer.Max+1), "the same row": move("a1", "a1", 5),
@@ -146,7 +146,7 @@ func checkTransfer(test *testing.T, task tasks.Task, build Build) {
 			switch status {
 			case http.StatusCreated:
 				moved++
-			case http.StatusConflict, http.StatusUnprocessableEntity:
+			case http.StatusConflict, http.StatusPreconditionFailed, http.StatusUnprocessableEntity:
 			default:
 				test.Fatalf("got %d", status)
 			}
@@ -229,6 +229,10 @@ func checkPermit(test *testing.T, task tasks.Task, build Build) {
 				want := http.StatusForbidden
 				if allowed(identity, each) {
 					want = http.StatusOK
+				}
+				// A customer who fails only for want of owning the row may get 404 as well (the rules choose neither).
+				if want == http.StatusForbidden && token == "token-bruno" && answer.Status == http.StatusNotFound {
+					continue
 				}
 				if answer.Status != want {
 					test.Errorf("%s on %s (status %s, amount %d, %v old): got %d, want %d", token, each.id, each.status, each.amount,

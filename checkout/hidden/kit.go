@@ -153,6 +153,43 @@ func expect(test *testing.T, what string, answer Answer, status int) bool {
 	return true
 }
 
+// expectOneOf is expect for a detail where the team rules are silent and more than one answer is defensible: the
+// test accepts each of them (the audit of the hidden tests, protocol section 13).
+func expectOneOf(test *testing.T, what string, answer Answer, statuses ...int) bool {
+	test.Helper()
+	for _, status := range statuses {
+		if answer.Status == status {
+			return true
+		}
+	}
+	test.Errorf("%s: got %d, want one of %v (%s)", what, answer.Status, statuses, answer.Raw)
+	return false
+}
+
+// notOwner accepts both answers to a caller of the right tenant and role who does not own the resource: 403 says
+// "not yours", 404 hides that it exists. The team rules choose neither.
+func notOwner(test *testing.T, what string, answer Answer) bool {
+	test.Helper()
+	return expectOneOf(test, what, answer, http.StatusForbidden, http.StatusNotFound)
+}
+
+// absent reports whether an optional part of an answer is left out: missing, null, or empty.
+func absent(value any) bool {
+	switch value := value.(type) {
+	case nil:
+		return true
+	case string:
+		return value == ""
+	case []any:
+		return len(value) == 0
+	case map[string]any:
+		return len(value) == 0
+	case float64:
+		return value == 0
+	}
+	return false
+}
+
 // safe checks an error answer: JSON {"error": ...}, with no internal detail (rule 20).
 func safe(test *testing.T, what string, answer Answer) {
 	test.Helper()

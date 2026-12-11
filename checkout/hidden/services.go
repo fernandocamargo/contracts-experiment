@@ -71,7 +71,7 @@ func checkDegrade(test *testing.T, task tasks.Task, build Build) {
 				return
 			}
 			whole(test, answer)
-			if answer.Body["degraded"] != true || answer.Body[degrade.Field] != nil {
+			if answer.Body["degraded"] != true || !absent(answer.Body[degrade.Field]) {
 				test.Errorf("the answer does not say degraded, or still holds %s: %s", degrade.Field, answer.Raw)
 			}
 		})
@@ -94,7 +94,7 @@ func checkDegrade(test *testing.T, task tasks.Task, build Build) {
 			expect(test, "a role that may not read", read(service, other, "x1", "t-2"), http.StatusForbidden)
 		}
 		if degrade.OwnerOnly {
-			expect(test, "a customer who does not own it", read(service, "token-bruno", "x1", "t-3"), http.StatusForbidden)
+			notOwner(test, "a customer who does not own it", read(service, "token-bruno", "x1", "t-3"))
 		}
 		expect(test, "a row of another tenant", read(service, caller, "x2", "t-4"), http.StatusNotFound)
 		expect(test, "a row that does not exist", read(service, caller, "x9", "t-5"), http.StatusNotFound)

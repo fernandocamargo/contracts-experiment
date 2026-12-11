@@ -102,15 +102,20 @@ func checkWebhook(test *testing.T, growth tasks.Growth, build Build) {
 	})
 
 	test.Run("a failure that can pass", func(test *testing.T) {
+		// A retry inside the delivery (rules 12 and 13) or a redelivery: either way the partner gets the event once.
 		world, service := setup()
 		world.Partners.Errors = []error{platform.ErrUnavailable}
-		if err := send(service, "e1", "acme", "t-1", event("e1", "partner-1"), 1); err == nil {
-			test.Error("a failed delivery was acknowledged")
+		deliveries := 1
+		if err := send(service, "e1", "acme", "t-1", event("e1", "partner-1"), 1); err != nil {
+			deliveries = 2
+			if err := send(service, "e1", "acme", "t-1", event("e1", "partner-1"), 2); err != nil {
+				test.Errorf("the redelivery was not acknowledged: %v", err)
+			}
 		}
-		if err := send(service, "e1", "acme", "t-1", event("e1", "partner-1"), 2); err != nil || len(world.Partners.Received()) != 1 {
-			test.Errorf("the redelivery: %v, %d received", err, len(world.Partners.Received()))
+		if len(world.Partners.Received()) != 1 {
+			test.Errorf("the partner received the event %d times", len(world.Partners.Received()))
 		}
-		logged(test, world, "acme", "e1", "delivered", 2)
+		logged(test, world, "acme", "e1", "delivered", deliveries)
 	})
 
 	test.Run("a partner that stays down", func(test *testing.T) {
@@ -243,18 +248,14 @@ func checkExpiry(test *testing.T, growth tasks.Growth, build Build) {
 
 	if growth.Release {
 		test.Run("a release that fails", func(test *testing.T) {
+			// The inventory is down for the whole first run, so retries inside the run (rules 12 and 13) cannot help.
 			world := setup()
-			world.Inventory.Errors = []error{platform.ErrUnavailable}
+			world.Inventory.Always = platform.ErrUnavailable
 			run(world)
-			changed := 0
-			for _, key := range []string{"acme|r1", "globex|g1"} {
-				if status(world, key) == growth.To {
-					changed++
-				}
+			if status(world, "acme|r1") != growth.From || status(world, "globex|g1") != growth.From || len(signals(world)) != 0 {
+				test.Errorf("with the inventory down: r1 %s, g1 %s, %d events; want no order cancelled", status(world, "acme|r1"), status(world, "globex|g1"), len(signals(world)))
 			}
-			if changed != 1 || len(signals(world)) != 1 {
-				test.Errorf("with one failed release: %d orders cancelled and %d events, want 1 and 1", changed, len(signals(world)))
-			}
+			world.Inventory.Always = nil
 			run(world)
 			if status(world, "acme|r1") != growth.To || status(world, "globex|g1") != growth.To || len(signals(world)) != 3 {
 				test.Errorf("the next run did not try again: r1 %s, g1 %s, %d events", status(world, "acme|r1"), status(world, "globex|g1"), len(signals(world)))

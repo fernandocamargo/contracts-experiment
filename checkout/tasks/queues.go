@@ -21,7 +21,7 @@ one higher.
 Follow every rule in checkout/TEAM-RULES.md. A message carries its tenant: every read and write is in that tenant. A
 message without a tenant goes to the dead letter queue at once. A message whose body is not the event's JSON goes to
 the dead letter queue at once. The reason of a dead letter never holds an internal error text. Each delivery gives
-one log line, with the message's trace id and its tenant.
+one log line, with the message's trace id, and its tenant in the field "tenant".
 `
 
 // ---- At-least-once delivery (rule 10) ------------------------------------------------------------------------------

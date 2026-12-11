@@ -48,9 +48,9 @@ Each request carries three headers:
 
 ## Delivery
 
-1. Call Partners.Send(ctx, <partner>, <the webhook>) once in each delivery of the message.
-2. A failure that can pass (platform.ErrUnavailable, platform.ErrTimeout) asks for a redelivery. After %d
-   deliveries in total, the message goes to the dead letter queue.
+1. Call Partners.Send(ctx, <partner>, <the webhook>). Inside one delivery, you may retry by the team rules.
+2. When a failure that can pass (platform.ErrUnavailable, platform.ErrTimeout) remains at the end of a delivery,
+   ask for a redelivery. After %d deliveries in total, the message goes to the dead letter queue.
 3. A refusal (platform.ErrRejected) is never retried: the message goes to the dead letter queue at once.
 4. Keep a delivery log in the table ` + "`partner-deliveries`" + `, keyed by the eventId:
    {"eventId": "e1", "partner": "partner-1", "status": "delivered", "attempts": 1}. status is "delivered" when the
@@ -86,7 +86,7 @@ func init() {
 				Params: encode(unpaid), Text: unpaid.expiryText("Cancel unpaid orders",
 					`{"id": "o1", "customer": "ana", "status": "unpaid", "placedAt": "2026-12-10T12:00:00Z", "reservationId": "r1"}`,
 					"24 hours", `{"orderId": "<id>"}`,
-					"Before you cancel an order, call Inventory.Release(ctx, <the row's reservationId>). When the release fails, leave the order as it is: the next run tries again.")},
+					"Before you cancel an order, call Inventory.Release(ctx, <the row's reservationId>). Retries inside a run follow the team rules. When the release still fails, leave the order as it is: the next run tries again.")},
 		}
 	}})
 }

@@ -160,7 +160,8 @@ deadline.
 
 In one transaction, write the row {"id": "<the %s's id>", "sku": ..., "quantity": ...} in the table `+"`%s`"+`
 (its key is the id; keep any other fields you like), and publish the event `+"`%s`"+` with {"id": "<id>"}. Answer
-201 with {"id": "<id>"}.
+201 with {"id": "<id>"}. When this final write fails, undo every finished step, as when a step fails, and answer
+500 or more.
 
 ## Crashes
 
