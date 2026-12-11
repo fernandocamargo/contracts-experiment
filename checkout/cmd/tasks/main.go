@@ -132,7 +132,7 @@ func glue(arm string, task tasks.Task) string {
 	case "a":
 		imports = fmt.Sprintf("\tfeature %q\n", module+"/arms/a/features/"+task.Name)
 		build = "feature.NewService"
-	case "b":
+	case "b", "bp":
 		mounts := []string{}
 		for index, name := range folders(task) {
 			imports += fmt.Sprintf("\tfeature%d %q\n", index, module+"/checkout/arms/b/features/"+name)

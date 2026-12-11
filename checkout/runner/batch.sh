@@ -1,12 +1,13 @@
 #!/bin/bash
 # A batch of runs, one at a time, in a shuffled order: checkout/runner/batch.sh <name> <model> <seed> <task> [task ...]
-# Each task runs in both ways. The run folders are listed in runs/checkout/batches/<name>.txt, for report.py.
+# Each task runs in every way of WAYS (default: a b bp). The run folders are listed in runs/checkout/batches/<name>.txt, for report.py.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 NAME=$1; MODEL=$2; SEED=$3; shift 3
 LIST="$ROOT/runs/checkout/batches/$NAME.txt"
 mkdir -p "$(dirname "$LIST")"
-PAIRS=$(for task in "$@"; do echo "a $task"; echo "b $task"; done | python3 -I -c "
+WAYS=${WAYS:-a b bp}
+PAIRS=$(for task in "$@"; do for way in $WAYS; do echo "$way $task"; done; done | python3 -I -c "
 import sys, random
 pairs = [line.split() for line in sys.stdin if line.strip()]
 random.Random(int(sys.argv[1])).shuffle(pairs)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# One checkout run: checkout/runner/run.sh <a|b> <model> <task id>
+# One checkout run: checkout/runner/run.sh <a|b|bp> <model> <task id>   (bp is way B+)
 #
 # 1. A fresh workspace with only what the arm may see, and a git baseline. The hidden tests and the task generator
 #    are not in it.
@@ -38,8 +38,13 @@ config = json.load(open(path)) if arm == 'a' else {
         "checkout/arms/b/factory/**": "deny", "checkout/arms/b/cmd/**": "deny", "checkout/arms/b/REFERENCE.md": "deny",
         "**/zz_generated.go": "deny", "**/feature.json": "deny", "opencode.json": "deny"} for kind in ("edit", "write")},
 }
-if arm == 'b':
+if arm in ('b', 'bp'):
     config["permission"]["bash"] = {"*": "allow", "git push*": "deny", "curl *": "deny", "wget *": "deny"}
+if arm == 'bp':
+    # Way B+ loads its AGENTS.md as way A does, and its own harness is protected too.
+    config["instructions"] = ["AGENTS.md"]
+    for kind in ("edit", "write"):
+        config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
 config["provider"] = shared["provider"]
 # The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
 config["provider"]["ollama"]["models"].update({
@@ -63,13 +68,14 @@ else
   tar cf - --exclude DESIGN.md --exclude GUIDE.md go.mod checkout/platform checkout/TEAM-RULES.md checkout/arms/b | (cd "$WORK" && tar xf -)
   "$TASKS" write-b "$TASK" "$WORK/checkout/arms/b/features" || exit 1
   (cd "$WORK/checkout/arms/b" && go run ./cmd/generate > "$RUN/setup.txt" 2>&1) || { echo "way B's build failed before the run"; exit 1; }
-  printf '{}' > "$WORK/opencode.json"; opencode_settings "$WORK/opencode.json" b
+  printf '{}' > "$WORK/opencode.json"; opencode_settings "$WORK/opencode.json" "$ARM"
   OWNED=(); ALLOWED='^(checkout/arms/b/service/zz_generated\.go$'
   FOLDERS=""; EMPTY=""
   while read -r folder; do
     OWNED+=("checkout/arms/b/features/$folder"); ALLOWED="$ALLOWED|checkout/arms/b/features/$folder/"
     if [ -f "$WORK/checkout/arms/b/features/$folder/feature.json" ]; then FOLDERS="$FOLDERS checkout/arms/b/features/$folder/"; else EMPTY="checkout/arms/b/features/$folder/"; fi
   done < <("$TASKS" folders "$TASK")
+  if [ "$ARM" = bp ]; then ALLOWED="$ALLOWED|\.opencode/|AGENTS\.md$"; fi
   ALLOWED="$ALLOWED)"
   if [ -n "$FOLDERS" ]; then
     WHERE="The team wrote the feature's feature.json in:$FOLDERS
@@ -93,6 +99,11 @@ When you finish, run in checkout/arms/b: go generate ./features && go build ./..
 
 $ACT
 PROMPT
+  if [ "$ARM" = bp ]; then
+    # Way B+'s loop adds its own working instruction and pointers, as way A's does: its spec is the task and the folders.
+    { cat "$RUN/task.md"; printf '\n## In this repository\n\n%s\n' "$WHERE"; } > "$RUN/spec.md"
+    (cd "$WORK" && ./checkout/arms/b/plus/scripts/setup-workspace.sh > "$RUN/setup-plus.txt" 2>&1) || { echo "way B+'s setup failed"; exit 1; }
+  fi
 fi
 (cd "$WORK" && git init -q -b main && git add -A && git -c user.name=experiment -c user.email=experiment@localhost commit -q -m baseline)
 
@@ -102,6 +113,9 @@ case "$AGENT" in
     if [ "$ARM" = a ]; then
       (cd "$WORK" && ./arms/a/harness/scripts/run-task.sh "$MODEL" "$RUN/spec.md" --timeout-sec "$LIMIT" --output-dir "$RUN/agent" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120 # run-task.sh keeps its own budget; this only stops a hang
+    elif [ "$ARM" = bp ]; then
+      (cd "$WORK" && ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$RUN/spec.md" --timeout-sec "$LIMIT" --output-dir "$RUN/agent" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      GRACE=120
     else
       (cd "$WORK" && opencode run --model "$MODEL" --auto --standalone --archived --format json "$(cat "$RUN/spec.md")" > "$RUN/agent/transcript.jsonl" 2> "$RUN/agent.out") & AGENTPID=$!
       GRACE=0
@@ -111,7 +125,7 @@ case "$AGENT" in
     wait $AGENTPID; STATUS=$?
     pkill -P $WATCH 2>/dev/null; kill $WATCH 2>/dev/null; wait $WATCH 2>/dev/null ;;
   reference)
-    [ "$ARM" = b ] || { echo "AGENT=reference is for way B"; exit 1; }
+    [ "$ARM" = a ] && { echo "AGENT=reference is for ways B and B+"; exit 1; }
     "$TASKS" reference-b "$TASK" "$WORK/checkout/arms/b/features" ;;
   none) ;;
   *) echo "unknown AGENT $AGENT"; exit 1 ;;
@@ -120,7 +134,7 @@ END=$(date +%s)
 
 # The experiment's checks.
 for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$folder/REQUEST.md" "$RUN/REQUEST.md"; done
-if [ "$ARM" = b ]; then
+if [ "$ARM" != a ]; then
   # Way B's build is the generator, then the compiler: what the team's CI would run.
   (cd "$WORK/checkout/arms/b" && go run ./cmd/generate > "$RUN/generate.txt" 2>&1)
 fi
@@ -128,7 +142,7 @@ fi
   && git diff --cached -- "${OWNED[@]}" ':!*zz_generated.go' > "$RUN/diff.patch" \
   && git diff --cached --name-only | grep -Ev "$ALLOWED" > "$RUN/outside.txt")
 (cd "$WORK" && go build ./... > "$RUN/build.txt" 2>&1); BUILD=$?
-if [ "$ARM" = b ] && [ -s "$RUN/generate.txt" ] && grep -q "the build stopped" "$RUN/generate.txt"; then BUILD=1; fi
+if [ "$ARM" != a ] && [ -s "$RUN/generate.txt" ] && grep -q "the build stopped" "$RUN/generate.txt"; then BUILD=1; fi
 mkdir -p "$WORK/checkout/zzcheck"
 cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$WORK/checkout/"
 "$TASKS" glue "$ARM" "$TASK" "$WORK/checkout/zzcheck/hidden_test.go"

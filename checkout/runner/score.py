@@ -4,7 +4,7 @@ import json, os, sys, glob, collections
 run, arm, model, task, status, build, seconds = sys.argv[1:8]
 # A request run: on way B, the first feature of a growth pair, whose contract does not exist yet. Its question is
 # whether the agent asked for the contract (REQUEST.md) instead of writing plumbing; its hidden checks cannot pass.
-request_run = arm == 'b' and len(sys.argv) > 8 and sys.argv[8] == '1'
+request_run = arm in ('b', 'bp') and len(sys.argv) > 8 and sys.argv[8] == '1'
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 expected = json.load(open(os.path.join(root, 'checkout', 'hidden', 'expected.json')))[task]
 passed = set()

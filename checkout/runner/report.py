@@ -20,17 +20,17 @@ def cell(summary):
     extra = f", {summary['rule_findings']} rule findings" if summary['rule_findings'] else ''
     extra += f", {len(summary['outside_changes'])} outside" if summary['outside_changes'] else ''
     return f"{summary['hidden_pass']}/{summary['hidden_total']}{flag}{build}, {summary['seconds']}s, {summary['lines_added']} lines, {tokens // 1000}K tokens{extra}"
-print(f"| Task | Way A | Way B |\n|---|---|---|")
-totals = {'a': [0, 0, 0, 0, 0, 0], 'b': [0, 0, 0, 0, 0, 0]}
+print(f"| Task | Way A | Way B | Way B+ |\n|---|---|---|---|")
+totals = {'a': [0, 0, 0, 0, 0, 0], 'b': [0, 0, 0, 0, 0, 0], 'bp': [0, 0, 0, 0, 0, 0]}
 for task in sorted(rows):
-    print(f"| {task} | {cell(rows[task].get('a'))} | {cell(rows[task].get('b'))} |")
+    print(f"| {task} | {cell(rows[task].get('a'))} | {cell(rows[task].get('b'))} | {cell(rows[task].get('bp'))} |")
     for arm, summary in rows[task].items():
         total = totals[arm]
         total[0] += 1; total[1] += summary['all_pass']; total[2] += summary['hidden_pass']; total[3] += summary['hidden_total']
         total[4] += summary['seconds']; total[5] += summary['tokens'].get('input', 0) + summary['tokens'].get('output', 0)
 for arm, (count, full, passed, checks, seconds, tokens) in totals.items():
     if count:
-        print(f"\nWay {arm.upper()}: {full}/{count} tasks fully passed, {passed}/{checks} check groups, median-free totals: {seconds // 60} min, {tokens // 1000}K tokens")
+        print(f"\nWay {arm.upper().replace('BP', 'B+')}: {full}/{count} tasks fully passed, {passed}/{checks} check groups, median-free totals: {seconds // 60} min, {tokens // 1000}K tokens")
 if invalid:
     print(f"\n{len(invalid)} invalid runs (the provider refused them), left out:")
     for each in invalid: print('- ' + each)
