@@ -492,6 +492,7 @@ func (endpoint SagaEndpoint[I, S, O]) serve(ctx context.Context, runtime *Runtim
 		same = endpoint.Same(input)
 	}
 	key := strings.TrimSpace(request.Header.Get("Idempotency-Key"))
+	ctx = context.WithValue(ctx, requestContext{}, true)
 	status, body, err := runner.Run(ctx, identity.Tenant, key, Fingerprint(same), endpoint.Begin(identity, input))
 	if err != nil {
 		return Fail(writer, err)

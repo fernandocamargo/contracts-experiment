@@ -391,7 +391,7 @@ func (runner *Runner[S]) finish(ctx context.Context, record *sagaRecord) (int, j
 		return nil
 	})
 	if err == nil {
-		runner.runtime.Log(ctx, "saga.completed", record.Tenant, status, map[string]any{"saga": record.Saga, "id": record.ID})
+		runner.log(ctx, "saga.completed", record.Tenant, status, map[string]any{"saga": record.Saga, "id": record.ID})
 	}
 	return status, answer, err
 }
@@ -400,7 +400,7 @@ func (runner *Runner[S]) finish(ctx context.Context, record *sagaRecord) (int, j
 func (runner *Runner[S]) fail(ctx context.Context, record *sagaRecord, cause error) error {
 	code, message := Answer(cause)
 	record.Status, record.FailureStatus, record.Failure = sagaCompensating, code, message
-	runner.runtime.Log(ctx, "saga.failed", record.Tenant, code, map[string]any{"saga": record.Saga, "id": record.ID, "cause": safeReason(cause)})
+	runner.log(ctx, "saga.failed", record.Tenant, code, map[string]any{"saga": record.Saga, "id": record.ID, "cause": safeReason(cause)})
 	if err := runner.save(ctx, record); err != nil {
 		return err
 	}
@@ -428,7 +428,7 @@ func (runner *Runner[S]) compensate(ctx context.Context, record *sagaRecord, ans
 				return struct{}{}, step.Undo(ctx, state)
 			})
 			if err != nil {
-				runner.runtime.Log(ctx, "saga.stuck", record.Tenant, answer.Code, map[string]any{"saga": record.Saga, "id": record.ID, "step": name, "cause": safeReason(err)})
+				runner.log(ctx, "saga.stuck", record.Tenant, answer.Code, map[string]any{"saga": record.Saga, "id": record.ID, "step": name, "cause": safeReason(err)})
 				return answer
 			}
 		}
@@ -441,7 +441,7 @@ func (runner *Runner[S]) compensate(ctx context.Context, record *sagaRecord, ans
 	if err := runner.save(ctx, record); err != nil {
 		return answer
 	}
-	runner.runtime.Log(ctx, "saga.compensated", record.Tenant, answer.Code, map[string]any{"saga": record.Saga, "id": record.ID, "undone": record.Undone})
+	runner.log(ctx, "saga.compensated", record.Tenant, answer.Code, map[string]any{"saga": record.Saga, "id": record.ID, "undone": record.Undone})
 	return answer
 }
 
@@ -589,4 +589,15 @@ func all(names []string, done map[string]bool) bool {
 		}
 	}
 	return true
+}
+
+// requestContext marks a saga that runs inside a request: the request writes the one log line (rule 22). A saga that
+// Recover runs has no request, so it writes its own line.
+type requestContext struct{}
+
+func (runner *Runner[S]) log(ctx context.Context, event string, tenant string, status int, fields map[string]any) {
+	if ctx.Value(requestContext{}) != nil {
+		return
+	}
+	runner.runtime.Log(ctx, event, tenant, status, fields)
 }

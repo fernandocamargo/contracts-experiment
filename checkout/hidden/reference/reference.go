@@ -74,6 +74,8 @@ func render(name string, task tasks.Task, folder string) (string, error) {
 		params = tasks.Decode[tasks.Permit](task)
 	case "tracing":
 		params = tasks.Decode[tasks.Trace](task)
+	case "sagas":
+		params = tasks.Decode[tasks.Flow](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -96,6 +98,7 @@ func init() {
 	define("atomicity", atomicity)
 	define("authorization", authorization)
 	define("tracing", tracing)
+	define("sagas", sagas)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -976,3 +979,133 @@ func Handle(ctx context.Context, env factory.Env, event Event) error {
 	return env.Publish("refund.sent", done)
 }
 {{end}}{{end}}`
+
+const sagas = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	SKU      string           ` + "`json:\"sku\"`" + `
+	Quantity int              ` + "`json:\"quantity\"`" + `
+	Address  platform.Address ` + "`json:\"address\"`" + `
+}
+
+type State struct {
+	Customer      string           ` + "`json:\"customer\"`" + `
+	SKU           string           ` + "`json:\"sku\"`" + `
+	Quantity      int              ` + "`json:\"quantity\"`" + `
+	Address       platform.Address ` + "`json:\"address\"`" + `
+	Total         platform.Money   ` + "`json:\"total\"`" + `
+	Reservation   string           ` + "`json:\"reservation,omitempty\"`" + `
+	Authorization string           ` + "`json:\"authorization,omitempty\"`" + `
+	Label         string           ` + "`json:\"label,omitempty\"`" + `
+	Receipt       string           ` + "`json:\"receipt,omitempty\"`" + `
+}
+
+type Output struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+
+func Validate(input Input) error {
+	if input.SKU == "" {
+		return platform.FieldError{Field: "sku", Message: "is required"}
+	}
+	if input.Quantity < 1 || input.Quantity > {{.P.MaxQuantity}} {
+		return platform.FieldError{Field: "quantity", Message: "must be from 1 to {{.P.MaxQuantity}}"}
+	}
+{{- if .P.Has "label"}}
+	if input.Address.Line1 == "" || input.Address.Country == "" {
+		return platform.FieldError{Field: "address", Message: "needs line1 and country"}
+	}
+{{- end}}
+	return nil
+}
+
+func Authorize(caller platform.Identity, input Input) error { return nil }
+
+func Same(input Input) any { return input }
+
+func Begin(caller platform.Identity, input Input) State {
+	return State{Customer: caller.UserID, SKU: input.SKU, Quantity: input.Quantity, Address: input.Address}
+}
+{{range .P.Steps}}{{if eq .Name "price"}}
+func StepPrice(ctx context.Context, services factory.Services, key string, state *State) error {
+	price, err := services.Catalogue.Price(ctx, state.SKU)
+	state.Total = platform.Money{Amount: price.Amount * int64(state.Quantity), Currency: price.Currency}
+	return err
+}
+{{else if eq .Name "fraud"}}
+func StepFraud(ctx context.Context, services factory.Services, key string, state *State) error {
+	score, err := services.Fraud.Score(ctx, key, state.Total)
+	if err != nil {
+		return err
+	}
+	if score > 80 {
+		return factory.Unprocessable("the order was refused")
+	}
+	return nil
+}
+{{else if eq .Name "reserve"}}
+func StepReserve(ctx context.Context, services factory.Services, key string, state *State) error {
+	reservation, err := services.Inventory.Reserve(ctx, key, state.SKU, state.Quantity)
+	state.Reservation = reservation.ID
+	return err
+}
+
+func UndoReserve(ctx context.Context, services factory.Services, key string, state State) error {
+	return services.Inventory.Release(ctx, state.Reservation)
+}
+{{else if eq .Name "authorize"}}
+func StepAuthorize(ctx context.Context, services factory.Services, key string, state *State) error {
+	receipt, err := services.Provider.Authorize(ctx, key, state.Total)
+	state.Authorization = receipt.ID
+	return err
+}
+
+func UndoAuthorize(ctx context.Context, services factory.Services, key string, state State) error {
+	return services.Provider.Void(ctx, state.Authorization)
+}
+{{else if eq .Name "label"}}
+func StepLabel(ctx context.Context, services factory.Services, key string, state *State) error {
+	label, err := services.Carrier.Label(ctx, key, state.Address)
+	state.Label = label.ID
+	return err
+}
+
+func UndoLabel(ctx context.Context, services factory.Services, key string, state State) error {
+	return services.Carrier.Cancel(ctx, state.Label)
+}
+{{else if eq .Name "capture"}}
+func StepCapture(ctx context.Context, services factory.Services, key string, state *State) error {
+	receipt, err := services.Provider.Capture(ctx, key, state.Total)
+	state.Receipt = receipt.ID
+	return err
+}
+
+func UndoCapture(ctx context.Context, services factory.Services, key string, state State) error {
+	_, err := services.Provider.Refund(ctx, key, state.Total)
+	return err
+}
+{{end}}{{end}}
+type row struct {
+	ID       string ` + "`json:\"id\"`" + `
+	Customer string ` + "`json:\"customer\"`" + `
+	SKU      string ` + "`json:\"sku\"`" + `
+	Quantity int    ` + "`json:\"quantity\"`" + `
+}
+
+func Finish(ctx context.Context, env factory.Env, id string, state State) (Output, error) {
+	if _, err := env.Tx.Put("{{.P.Table}}", id, row{id, state.Customer, state.SKU, state.Quantity}, platform.Absent); err != nil {
+		return Output{}, err
+	}
+	if err := env.Publish("{{.P.Topic}}", Output{ID: id}); err != nil {
+		return Output{}, err
+	}
+	return Output{ID: id}, nil
+}
+`
