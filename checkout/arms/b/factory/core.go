@@ -24,11 +24,13 @@ type Runtime struct {
 	mutex    sync.Mutex
 	breakers map[string]*Breaker
 	limiters map[string]*Limiter
+	sagas    map[string]recoverer
+	keys     map[string]*sync.Mutex
 }
 
 // New returns a runtime over the platform's dependencies.
 func New(deps platform.Dependencies) *Runtime {
-	return &Runtime{Deps: deps, breakers: map[string]*Breaker{}, limiters: map[string]*Limiter{}}
+	return &Runtime{Deps: deps, breakers: map[string]*Breaker{}, limiters: map[string]*Limiter{}, sagas: map[string]recoverer{}, keys: map[string]*sync.Mutex{}}
 }
 
 // ---- Errors that carry their answer -------------------------------------------------------------------------

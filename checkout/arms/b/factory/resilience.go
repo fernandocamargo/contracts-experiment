@@ -105,19 +105,31 @@ func Call[T any](ctx context.Context, runtime *Runtime, policy Policy, transient
 	}
 	attempts := max(policy.Attempts, 1)
 	breaker := runtime.Breaker(policy.Dependency, max(policy.Failures, 1), policy.Cooldown)
+	deadline, bounded := sagaDeadline(ctx)
 	var last error
 	wait := policy.Base
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return zero, fmt.Errorf("%w: %v", platform.ErrTimeout, err)
 		}
+		// Inside a saga, each attempt gets the time that is left, never a new timeout (rule 26).
+		limit := policy.Timeout
+		if bounded {
+			left := deadline.Sub(runtime.Deps.Clock.Now())
+			if left <= 0 {
+				return zero, errDeadline
+			}
+			if limit <= 0 || left < limit {
+				limit = left
+			}
+		}
 		if err := breaker.enter(); err != nil {
 			return zero, err
 		}
 		attemptCtx := ctx
 		cancel := func() {}
-		if policy.Timeout > 0 {
-			attemptCtx, cancel = context.WithTimeout(ctx, policy.Timeout)
+		if limit > 0 {
+			attemptCtx, cancel = context.WithTimeout(ctx, limit)
 		}
 		result, err := call(attemptCtx)
 		if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -140,6 +152,9 @@ func Call[T any](ctx context.Context, runtime *Runtime, policy Policy, transient
 		// Jitter: a random part of up to half the wait, so many callers do not retry in step.
 		if delay > 0 {
 			delay += time.Duration(rand.Int63n(int64(delay)/2 + 1))
+		}
+		if bounded && runtime.Deps.Clock.Now().Add(delay).After(deadline) {
+			return zero, errDeadline
 		}
 		if err := runtime.Deps.Clock.Sleep(ctx, delay); err != nil {
 			return zero, fmt.Errorf("%w: %v", platform.ErrTimeout, err)
