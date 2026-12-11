@@ -17,14 +17,14 @@ import (
 
 var traceSeq atomic.Uint64
 
-// attemptKey scopes fallback attempt tracking to a specific Store pointer + tenant + consumer + message ID,
+// attemptKey scopes fallback attempt tracking to a specific Store pointer + tenant + consumer + delivery key,
 // so independent tests/worlds never collide while consumers still hit maxAttempts even if a caller
 // forgets to increment msg.Attempt. Uses uintptr so non-comparable Store implementations never panic.
 type attemptKey struct {
 	storePtr uintptr
 	tenant   string
 	consumer string
-	msgID    string
+	key      string
 }
 
 var (
@@ -43,8 +43,8 @@ func storePointer(s platform.Store) uintptr {
 	return 0
 }
 
-func recordAttempt(store platform.Store, tenant, consumerName, msgID string, reported int) int {
-	k := attemptKey{storePtr: storePointer(store), tenant: tenant, consumer: consumerName, msgID: msgID}
+func recordAttempt(store platform.Store, tenant, consumerName, key string, reported int) int {
+	k := attemptKey{storePtr: storePointer(store), tenant: tenant, consumer: consumerName, key: key}
 	attemptMu.Lock()
 	defer attemptMu.Unlock()
 	next := attempts[k] + 1
@@ -55,8 +55,8 @@ func recordAttempt(store platform.Store, tenant, consumerName, msgID string, rep
 	return next
 }
 
-func clearAttempt(store platform.Store, tenant, consumerName, msgID string) {
-	k := attemptKey{storePtr: storePointer(store), tenant: tenant, consumer: consumerName, msgID: msgID}
+func clearAttempt(store platform.Store, tenant, consumerName, key string) {
+	k := attemptKey{storePtr: storePointer(store), tenant: tenant, consumer: consumerName, key: key}
 	attemptMu.Lock()
 	delete(attempts, k)
 	attemptMu.Unlock()
@@ -79,7 +79,29 @@ func EnsureTrace(ctx context.Context, msg platform.Message, clock platform.Clock
 	return platform.WithTrace(ctx, traceID)
 }
 
-// ProcessOnce handles msg at most once per (tenant, consumerName, msg.ID) inside one Store.Transaction.
+// DeadLetter attaches a trace ID to ctx and msg, moves msg to deps.Queue.DeadLetter with reason,
+// emits one structured dead_lettered log line with tenant, and returns nil so later messages are
+// never blocked (Rules 18, 21, 22). Call this when decoding msg.Body fails before an eventID can
+// be extracted for ProcessOnce.
+func DeadLetter(
+	ctx context.Context,
+	deps platform.Dependencies,
+	consumerName string,
+	msg platform.Message,
+	reason string,
+) error {
+	ctx = EnsureTrace(ctx, msg, deps.Clock)
+	msg.TraceID = platform.TraceID(ctx)
+	if deps.Queue != nil {
+		_ = deps.Queue.DeadLetter(ctx, msg, reason)
+	}
+	logConsumer(ctx, deps.Logger, consumerName, msg.Tenant, "dead_lettered")
+	return nil
+}
+
+// ProcessOnce handles an event at most once per (tenant, consumerName, eventID) inside one Store.Transaction.
+// eventID must be the id that the sender gives the event (decoded from msg.Body), so both queue redeliveries
+// of the same message and the same event resent in a new message have one effect (Rule 10).
 // Poison errors (isPoison(err) == true) or messages reaching maxAttempts are sent to queue.DeadLetter
 // (preserving TraceID on the dead-lettered message) and acknowledged (returning nil) so subsequent
 // messages are never blocked (Rules 10, 18, 21, 22).
@@ -89,6 +111,7 @@ func ProcessOnce(
 	deps platform.Dependencies,
 	consumerName string,
 	msg platform.Message,
+	eventID string,
 	maxAttempts int,
 	isPoison func(error) bool,
 	work func(ctx context.Context, tx platform.Tx) error,
@@ -100,36 +123,41 @@ func ProcessOnce(
 	if maxAttempts < 1 {
 		maxAttempts = 3
 	}
-	if strings.TrimSpace(msg.Tenant) == "" || strings.TrimSpace(msg.ID) == "" {
-		_ = deps.Queue.DeadLetter(ctx, msg, "missing tenant or message id")
-		logConsumer(ctx, deps.Logger, consumerName, msg.Tenant, "dead_lettered")
-		return nil
+	dedupID := strings.TrimSpace(eventID)
+	if strings.TrimSpace(msg.Tenant) == "" || dedupID == "" {
+		return DeadLetter(ctx, deps, consumerName, msg, "missing tenant or event id")
+	}
+	attemptID := strings.TrimSpace(msg.ID)
+	if attemptID == "" {
+		attemptID = dedupID
 	}
 
 	dedupTable := "processed_" + consumerName
 	duplicate := false
 	err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
 		tx := platform.Scoped(rawTx, msg.Tenant)
-		if err := tx.Lock(dedupTable, msg.ID); err != nil {
+		if err := tx.Lock(dedupTable, dedupID); err != nil {
 			return err
 		}
 		var seen bool
-		if _, getErr := tx.Get(dedupTable, msg.ID, &seen); getErr == nil {
+		if _, getErr := tx.Get(dedupTable, dedupID, &seen); getErr == nil {
 			duplicate = true
 			return nil
 		} else if !errors.Is(getErr, platform.ErrNotFound) {
 			return getErr
 		}
 
-		if err := work(ctx, tx); err != nil {
-			return err
+		if work != nil {
+			if err := work(ctx, tx); err != nil {
+				return err
+			}
 		}
-		_, putErr := tx.Put(dedupTable, msg.ID, true, platform.Absent)
+		_, putErr := tx.Put(dedupTable, dedupID, true, platform.Absent)
 		return putErr
 	})
 
 	if err == nil {
-		clearAttempt(deps.Store, msg.Tenant, consumerName, msg.ID)
+		clearAttempt(deps.Store, msg.Tenant, consumerName, attemptID)
 		outcome := "processed"
 		if duplicate {
 			outcome = "duplicate"
@@ -138,17 +166,15 @@ func ProcessOnce(
 		return nil
 	}
 
-	effectiveAttempt := recordAttempt(deps.Store, msg.Tenant, consumerName, msg.ID, msg.Attempt)
+	effectiveAttempt := recordAttempt(deps.Store, msg.Tenant, consumerName, attemptID, msg.Attempt)
 	poison := isPoison != nil && isPoison(err)
 	if poison || effectiveAttempt >= maxAttempts {
-		clearAttempt(deps.Store, msg.Tenant, consumerName, msg.ID)
+		clearAttempt(deps.Store, msg.Tenant, consumerName, attemptID)
 		reason := "max attempts exceeded"
 		if poison {
 			reason = "poison message"
 		}
-		_ = deps.Queue.DeadLetter(ctx, msg, reason)
-		logConsumer(ctx, deps.Logger, consumerName, msg.Tenant, "dead_lettered")
-		return nil
+		return DeadLetter(ctx, deps, consumerName, msg, reason)
 	}
 
 	logConsumer(ctx, deps.Logger, consumerName, msg.Tenant, "retry")

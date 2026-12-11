@@ -473,8 +473,8 @@ func analyzePackage(fset *token.FileSet, paths []string, files []*ast.File, sour
 				File:    sig.firstConsumerFile,
 				Line:    sig.firstConsumerLine,
 				Rule:    "R10",
-				Message: "queue consumer does not deduplicate messages under lock",
-				Fix:     "Use consumer.ProcessOnce(...) or tx.Lock on a processed-messages table inside Store.Transaction (Rule 10).",
+				Message: "queue consumer does not deduplicate events by sender event ID under lock",
+				Fix:     "Use consumer.ProcessOnce(ctx, deps, name, msg, evt.EventID, ...) or tx.Lock on a processed-events table keyed by the sender's event ID inside Store.Transaction (Rule 10).",
 			})
 		}
 		if !sig.hasDLQ {
@@ -692,6 +692,18 @@ func checkCall(
 		sig.hasDLQ = true
 		sig.hasTrace = true
 		sig.hasLog = true
+		if len(call.Args) >= 5 {
+			if msgIdent, ok := call.Args[3].(*ast.Ident); ok {
+				if idSel, ok := call.Args[4].(*ast.SelectorExpr); ok && idSel.Sel.Name == "ID" {
+					if xIdent, ok := idSel.X.(*ast.Ident); ok && xIdent.Name == msgIdent.Name {
+						add(call.Args[4].Pos(), "R10",
+							fmt.Sprintf("passes %s.ID as eventID to consumer.ProcessOnce", msgIdent.Name),
+							"Pass the sender's event ID from the decoded message payload (not msg.ID) so resending the event in a new message still executes once (Rule 10).",
+						)
+					}
+				}
+			}
+		}
 	}
 
 	// Direct Queue.Publish(...) check (Rule 6: must use tx.Publish outbox instead).

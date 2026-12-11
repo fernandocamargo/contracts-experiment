@@ -174,6 +174,111 @@ func Consume(ctx context.Context, msg platform.Message) error {
 			t.Errorf("expected rule %s violation; findings=%v", want, findings)
 		}
 	}
+
+	// Passing msg.ID directly as eventID to ProcessOnce must trigger R10.
+	msgIDConsumer := `package msgidconsumer
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+func Consume(ctx context.Context, deps platform.Dependencies, msg platform.Message) error {
+	return consumer.ProcessOnce(ctx, deps, "orders", msg, msg.ID, 3, nil, func(_ context.Context, _ platform.Tx) error {
+		return nil
+	})
+}
+`
+	msgIDFindings, err := CheckSource("msgid.go", msgIDConsumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundR10 := false
+	for _, f := range msgIDFindings {
+		if f.Rule == "R10" {
+			foundR10 = true
+		}
+	}
+	if !foundR10 {
+		t.Errorf("expected R10 when ProcessOnce receives msg.ID; findings=%v", msgIDFindings)
+	}
+
+	// Compliant consumer using ProcessOnce with sender's event ID (even named evt.ID) must produce 0 findings.
+	goodProcessOnce := `package goodconsumer
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type event struct {
+	ID string
+}
+
+func Consume(ctx context.Context, deps platform.Dependencies, msg platform.Message) error {
+	var evt event
+	if err := json.Unmarshal(msg.Body, &evt); err != nil {
+		return consumer.DeadLetter(ctx, deps, "orders", msg, "malformed json")
+	}
+	return consumer.ProcessOnce(ctx, deps, "orders", msg, evt.ID, 3, nil, func(_ context.Context, _ platform.Tx) error {
+		return nil
+	})
+}
+`
+	if goodFindings, err := CheckSource("goodconsumer.go", goodProcessOnce); err != nil || len(goodFindings) != 0 {
+		t.Fatalf("expected 0 findings on ProcessOnce consumer with evt.ID, err=%v findings=%v", err, goodFindings)
+	}
+
+	// Compliant hand-rolled consumer deduplicating by sender event ID under tx.Lock must also produce 0 findings.
+	goodManual := `package manualconsumer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type event struct {
+	EventID string
+}
+
+func Consume(ctx context.Context, deps platform.Dependencies, msg platform.Message) error {
+	ctx = consumer.EnsureTrace(ctx, msg, deps.Clock)
+	var evt event
+	if err := json.Unmarshal(msg.Body, &evt); err != nil || evt.EventID == "" {
+		_ = deps.Queue.DeadLetter(ctx, msg, "invalid")
+		deps.Logger.Log(ctx, "orders", map[string]any{"tenant": msg.Tenant, "outcome": "dead_lettered"})
+		return nil
+	}
+	err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
+		tx := platform.Scoped(rawTx, msg.Tenant)
+		if err := tx.Lock("processed_events", evt.EventID); err != nil {
+			return err
+		}
+		var seen bool
+		if _, err := tx.Get("processed_events", evt.EventID, &seen); err == nil {
+			return nil
+		} else if !errors.Is(err, platform.ErrNotFound) {
+			return err
+		}
+		_, err := tx.Put("processed_events", evt.EventID, true, platform.Absent)
+		return err
+	})
+	deps.Logger.Log(ctx, "orders", map[string]any{"tenant": msg.Tenant, "outcome": "processed"})
+	return err
+}
+`
+	if manualFindings, err := CheckSource("manualconsumer.go", goodManual); err != nil || len(manualFindings) != 0 {
+		t.Fatalf("expected 0 findings on manual tx.Lock consumer, err=%v findings=%v", err, manualFindings)
+	}
 }
 
 func TestRulecheckChecksSagaRules(t *testing.T) {

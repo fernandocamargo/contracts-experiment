@@ -59,9 +59,14 @@ pool := backpressure.New[Job](capacity, workers, func(job Job) { /* handle */ })
 if err := pool.Submit(job); err != nil { /* httpkit.WriteError(w, err) -> 503 */ }
 ```
 
-## `kit/consumer` (Rules 10, 18, 19, 21, 22: Dedup, DLQ, Ordered Read Models)
+## `kit/consumer` (Rules 10, 18, 19, 21, 22: Dedup by Sender Event ID, DLQ, Ordered Read Models)
 ```go
-err := consumer.ProcessOnce(ctx, deps, "consumer_name", msg, 3,
+var evt MyEvent
+if err := json.Unmarshal(msg.Body, &evt); err != nil {
+    return consumer.DeadLetter(ctx, deps, "consumer_name", msg, "malformed json")
+}
+// Pass the sender's event ID from the decoded payload (NEVER msg.ID) so resent new messages deduplicate (Rule 10).
+err := consumer.ProcessOnce(ctx, deps, "consumer_name", msg, evt.EventID, 3,
     func(err error) bool { return errors.Is(err, errPoison) }, // nil if only maxAttempts DLQ
     func(ctx context.Context, tx platform.Tx) error {         // tx is ALREADY tenant-scoped
         _, err := consumer.ApplyOrdered(tx, "view_table", key, evt.Seq, func(cur json.RawMessage) (any, error) {

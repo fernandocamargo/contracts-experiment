@@ -25,7 +25,7 @@ Import base: `github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit
 | Graceful degradation (R15) | Required -> 503; optional -> 200 + `degraded: true` | `examples/patterns/patterns.go` |
 | Partner Rate Limit 429 + `Retry-After` (R16) | `kit/ratelimit.New` + `AllowCaller(caller)` — wire once! | `examples/patterns/patterns.go` |
 | Backpressure 429/503 + `Service.Stop` (R17) | `kit/backpressure.New` + `Submit` + `Stop` — wire once! | `examples/patterns/patterns.go` |
-| Queue dedup, DLQ, Ordered read model (R10,18,19) | `kit/consumer` (`ProcessOnce`, `ApplyOrdered`, `ScanOrdered`) | `examples/webhook/webhook.go` |
+| Queue dedup by sender event ID, DLQ, Ordered read model (R10,18,19) | `kit/consumer` (`ProcessOnce`, `DeadLetter`, `ApplyOrdered`, `ScanOrdered`) | `examples/webhook/webhook.go` |
 | Cross-service DAG saga, reverse undo, 1 deadline, recovery (R24–28) | `kit/saga` (`NewRunner`, `Execute`, `Retry`, `Service.Recover`) | `examples/ordersaga/ordersaga.go` |
 
 ## Hard Bans (enforced by `rulecheck`)

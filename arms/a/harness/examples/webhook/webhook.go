@@ -1,5 +1,5 @@
 // Package webhook is a reference queue consumer + read-model query implementing Rules 1-6, 10, 18-23:
-// - Consumes "payment.events" at-least-once with tenant-scoped dedup, poison & max-attempt DeadLetter
+// - Consumes "payment.events" at-least-once with tenant-scoped dedup by sender event ID, poison & max-attempt DeadLetter
 // - Projects ordered, replay-safe customer order views via kit/consumer.ApplyOrdered
 // - Exposes GET /customers/{id}/orders with AuthN, AuthZ, tenant scoping, trace, and logging
 package webhook
@@ -23,6 +23,7 @@ const (
 
 // PaymentEvent is the body of a payment.events queue message.
 type PaymentEvent struct {
+	EventID    string `json:"eventId"`
 	OrderID    string `json:"orderId"`
 	CustomerID string `json:"customerId"`
 	Status     string `json:"status"`
@@ -40,21 +41,22 @@ var errPoison = errors.New("poison event")
 // NewService wires the payment.events consumer and GET /customers/{id}/orders endpoint.
 func NewService(deps platform.Dependencies) platform.Service {
 	consume := func(ctx context.Context, msg platform.Message) error {
+		var evt PaymentEvent
+		if err := json.Unmarshal(msg.Body, &evt); err != nil {
+			return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
+		}
+		if evt.EventID == "" || evt.OrderID == "" || evt.CustomerID == "" || evt.Status == "" || evt.Seq < 1 {
+			return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event")
+		}
 		return consumer.ProcessOnce(
 			ctx,
 			deps,
 			consumerName,
 			msg,
+			evt.EventID,
 			3,
 			func(err error) bool { return errors.Is(err, errPoison) },
 			func(_ context.Context, tx platform.Tx) error {
-				var evt PaymentEvent
-				if err := json.Unmarshal(msg.Body, &evt); err != nil {
-					return errPoison
-				}
-				if evt.OrderID == "" || evt.CustomerID == "" || evt.Status == "" || evt.Seq < 1 {
-					return errPoison
-				}
 				_, err := consumer.ApplyOrdered(tx, "customer_orders", evt.CustomerID+"/"+evt.OrderID, evt.Seq, func(_ json.RawMessage) (any, error) {
 					return OrderSummary{OrderID: evt.OrderID, Status: evt.Status}, nil
 				})
