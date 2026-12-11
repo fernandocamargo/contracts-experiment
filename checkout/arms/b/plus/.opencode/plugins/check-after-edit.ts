@@ -1,129 +1,81 @@
-// Way B+'s OpenCode plugin, the same shape as way A's:
-// 1. Guardrail: denies edits/writes and destructive bash writes to the platform, the rules, and the factory.
-// 2. Post-edit hook: after any edit/write to a .go file, runs the generator (the build's check of the contracts),
-//    then `go build`, then contractcheck, and appends compact diagnostics to the tool result.
-import { execFileSync } from "node:child_process";
+// Way B+'s after-edit check, in OpenCode 2.4's plugin shape (the second harness survey, F1): the default export is an
+// object with an id and setup(ctx), and the hook is registered with ctx.tool.hook("execute.after", ...).
+//
+// After an edit, a write or a patch to a Go file, it runs the generator (the build's check of the contracts), then
+// `go build`, then contractcheck, and appends a short report to the tool's result. The checks run asynchronously, so the
+// server is never blocked. The guard of protected files is the configuration's deny rules, which OpenCode 2.4 enforces
+// before any plugin runs (F2, test T4).
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
-const PROTECTED_PREFIXES = [
-  "checkout/platform/",
-  "checkout/TEAM-RULES.md",
-  "checkout/arms/b/factory/",
-  "checkout/arms/b/cmd/",
-  "checkout/arms/b/plus/",
-  "checkout/arms/b/REFERENCE.md",
-  "AGENTS.md",
-  "opencode.json",
-  ".opencode/",
-];
-
-function isTeamOwned(target: string): boolean {
-  return target.endsWith("feature.json") || target.endsWith("zz_generated.go");
-}
-
+const execute = promisify(execFile);
 const MAX_LINES = 35;
+const TIMEOUT = 60_000;
 
-function isProtectedPath(target: string, cwd: string): boolean {
-  const rel = path.isAbsolute(target) ? path.relative(cwd, target) : target;
-  const normalized = rel.replaceAll("\\", "/").replace(/^\.\//, "");
-  return isTeamOwned(normalized) || PROTECTED_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(prefix),
-  );
+type Content = { type: string; text?: string };
+type ToolEvent = {
+  tool: string;
+  status: "completed" | "error";
+  input?: { path?: unknown; patchText?: unknown };
+  result?: { output?: string; content?: string | Content[]; metadata?: unknown };
+};
+type Context = {
+  location: { directory: string };
+  tool: { hook: (name: "execute.after", handler: (event: ToolEvent) => Promise<void>) => Promise<void> };
+};
+
+export function cap(text: string): string {
+  const lines = text.trim().split("\n");
+  const kept = lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `... (${lines.length - MAX_LINES} more lines)`] : lines;
+  return kept.join("\n");
 }
 
-function bashMutatesProtected(command: string): boolean {
-  const mutator = /(?:>>?|\b(?:rm|mv|cp|tee|chmod|truncate)\b|\bsed\s+-i\b|\bperl\s+-i\b)/;
-  if (!mutator.test(command)) return false;
-  return PROTECTED_PREFIXES.some((prefix) => command.includes(prefix.replace(/\/$/, "")));
-}
-
-function capLines(text: string): string {
-  const lines = text.split("\n");
-  const capped =
-    lines.length > MAX_LINES
-      ? [...lines.slice(0, MAX_LINES), `... (${lines.length - MAX_LINES} more lines truncated)`]
-      : lines;
-  return "\n[harness post-edit check]\n" + capped.join("\n");
-}
-
-function run(cwd: string, command: string, args: string[], label: string): string | null {
+export async function check(directory: string, command: string, args: string[], label: string): Promise<string | null> {
   try {
-    execFileSync(command, args, { cwd, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
+    await execute(command, args, { cwd: directory, timeout: TIMEOUT });
     return null;
-  } catch (err: unknown) {
-    const e = err as { stdout?: string; stderr?: string };
-    return capLines(`POST-EDIT ${label} FAILED:\n` + `${e.stdout ?? ""}${e.stderr ?? ""}`.trim());
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string; message?: string };
+    const output = `${failure.stdout ?? ""}${failure.stderr ?? ""}`.trim() || (failure.message ?? "");
+    return `${label} FAILED:\n${cap(output)}`;
   }
 }
 
-function runFastChecks(cwd: string): string {
-  // Short-circuit: the generator first (it names the contract and its signature), then the compiler, then the linter.
-  const generated = run(path.join(cwd, "checkout/arms/b"), "go", ["generate", "./features"], "`go generate ./features`");
+export async function checkContracts(directory: string): Promise<string> {
+  const generated = await check(path.join(directory, "checkout/arms/b"), "go", ["generate", "./features"], "go generate ./features");
   if (generated) return generated;
-  const built = run(cwd, "go", ["build", "./..."], "`go build ./...`");
+  const built = await check(directory, "go", ["build", "./..."], "go build ./...");
   if (built) return built;
-  const cachedBin = path.join(cwd, ".opencode", "bin", "contractcheck");
-  const linted = existsSync(cachedBin)
-    ? run(cwd, cachedBin, ["checkout/arms/b/features"], "`contractcheck`")
-    : run(cwd, "go", ["run", "./checkout/arms/b/plus/contractcheck", "checkout/arms/b/features"], "`contractcheck`");
-  if (linted) return linted;
-  return "\n[harness post-edit check] go generate: OK | go build: OK | contractcheck: 0 findings";
+  const binary = path.join(directory, ".opencode", "bin", "contractcheck");
+  const linted = existsSync(binary)
+    ? await check(directory, binary, ["checkout/arms/b/features"], "contractcheck")
+    : await check(directory, "go", ["run", "./checkout/arms/b/plus/contractcheck", "checkout/arms/b/features"], "contractcheck");
+  return linted ?? "go generate: OK | go build: OK | contractcheck: 0 findings";
 }
 
-interface PluginContext {
-  directory?: string;
-  tool?: {
-    hook?: (
-      name: string,
-      handler: (event: {
-        tool?: string;
-        args?: Record<string, unknown>;
-        result?: string;
-      }) => void | Promise<void>,
-    ) => void;
-  };
-  permission?: {
-    hook?: (
-      name: string,
-      handler: (event: {
-        tool?: string;
-        path?: string;
-        args?: Record<string, unknown>;
-        decision?: string;
-      }) => void | Promise<void>,
-    ) => void;
-  };
+export function touchesGo(event: ToolEvent): boolean {
+  if (event.tool === "patch") return String(event.input?.patchText ?? "").includes(".go");
+  if (event.tool === "edit" || event.tool === "write") return String(event.input?.path ?? "").endsWith(".go");
+  return false;
 }
 
-export default function checkoutWayBPlusPlugin(ctx: PluginContext) {
-  const cwd = ctx.directory ?? process.cwd();
-
-  ctx.permission?.hook?.("evaluate", (event) => {
-    if (event.tool === "edit" || event.tool === "write") {
-      const rawPath = String(
-        event.path ?? event.args?.filePath ?? event.args?.path ?? "",
-      );
-      if (rawPath && isProtectedPath(rawPath, cwd)) {
-        event.decision = "deny";
-      }
-      return;
-    }
-    if (event.tool === "bash") {
-      const cmd = String(event.args?.command ?? event.args?.cmd ?? "");
-      if (cmd && bashMutatesProtected(cmd)) {
-        event.decision = "deny";
-      }
-    }
-  });
-
-  ctx.tool?.hook?.("execute.after", (event) => {
-    if (event.tool !== "edit" && event.tool !== "write") return;
-    const rawPath = String(
-      event.args?.filePath ?? event.args?.path ?? "",
-    );
-    if (!rawPath.endsWith(".go")) return;
-    const report = runFastChecks(cwd);
-    event.result = `${event.result ?? ""}${report}`;
-  });
+export function append(event: ToolEvent, report: string): void {
+  const result = event.result ?? {};
+  const content: Content[] = Array.isArray(result.content)
+    ? result.content
+    : [{ type: "text", text: typeof result.content === "string" ? result.content : (result.output ?? "") }];
+  event.result = { ...result, content: [...content, { type: "text", text: `\n[harness post-edit check]\n${report}` }] };
 }
+
+export default {
+  id: "way-b-plus.check-after-edit",
+  async setup(context: Context) {
+    const directory = context.location.directory;
+    await context.tool.hook("execute.after", async (event) => {
+      if (event.status !== "completed" || !touchesGo(event)) return;
+      append(event, await checkContracts(directory));
+    });
+  },
+};

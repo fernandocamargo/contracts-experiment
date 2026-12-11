@@ -9,7 +9,7 @@ Each feature is a folder in `checkout/arms/b/features/`. The team wrote its `fea
 ## Workflow (every feature)
 
 1. Read the task, then the folder's `feature.json` and the stub `contracts.go`: each stub's comment says its decision.
-2. Read `checkout/arms/b/REFERENCE.md`: Part 1, then the part for the feature's kind. The skills `http-features`, `sagas`, `consumers`, `projections` and `missing-contract` hold the same parts.
+2. Read `checkout/arms/b/REFERENCE.md`: Part 1, then the part for the feature's kind. The skills `http-features`, `sagas`, `consumers`, `projections` and `missing-contract` are short digests of those parts.
 3. Read the closest example in `checkout/arms/b/features/`.
 4. Write the contracts. Keep every signature.
 5. Run `./checkout/arms/b/plus/scripts/check.sh`. Fix every finding of the generator, the compiler, `go vet` and `contractcheck`. Repeat until it exits 0.

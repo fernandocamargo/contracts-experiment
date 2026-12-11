@@ -1,0 +1,21 @@
+#!/bin/bash
+# The harness smoke test (the second harness survey, T8): before a batch, each way runs one short OpenCode call through
+# the runner, in the same sandbox and with the same settings as a real run. It fails when OpenCode could not load a
+# plugin, when a way with an after-edit check did not report after the write, or when the agent wrote nothing.
+#   checkout/runner/smoke.sh <model> [way ...]     (default ways: a b bp)
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+MODEL=$1; shift; WAYS=${*:-a b bp}; FAILED=0
+for way in $WAYS; do
+  RUN=$(AGENT=smoke LIMIT=300 "$ROOT/checkout/runner/run.sh" "$way" "$MODEL" limits-1 2>/dev/null | tail -1)
+  problems=()
+  [ -d "$RUN" ] || { echo "$way: FAIL (the runner gave no run folder)"; FAILED=1; continue; }
+  grep -q 'failed to load plugin' "$RUN/agent.out" && problems+=("a plugin did not load: $(grep -m1 -o 'failed to load plugin.*' "$RUN/agent.out" | cut -c1-200)")
+  [ -f "$RUN/work/smokecheck/smoke.go" ] || problems+=("the agent wrote no file")
+  if ls "$RUN"/work/.opencode/plugins/* > /dev/null 2>&1; then
+    grep -q 'harness post-edit check' "$RUN/agent/transcript.jsonl" || problems+=("the after-edit check did not report")
+  fi
+  if [ ${#problems[@]} -eq 0 ]; then echo "$way: ok ($RUN)"; rm -rf "$RUN"
+  else FAILED=1; echo "$way: FAIL ($RUN)"; printf '  - %s\n' "${problems[@]}"; fi
+done
+exit $FAILED

@@ -15,7 +15,8 @@
 #
 # LIMIT (seconds, default 1200) is the agent's wall-clock budget, the same for both arms.
 # AGENT=opencode (default), AGENT=reference (way B only: write the reference solution, a dry run of the harness), or
-# AGENT=none (the agent does nothing: every hidden check must fail).
+# AGENT=none (the agent does nothing: every hidden check must fail), or AGENT=smoke (smoke.sh: one short OpenCode call
+# that writes a Go file, to prove that the way's harness loads; no checks, no score).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ARM=$1; MODEL=$2; TASK=$3
@@ -29,7 +30,10 @@ PROFILE="(version 1)(allow default)
 (deny file-read* file-write* (subpath \"$ROOT\") (subpath \"$WORKROOT\") (subpath \"$HOME/_dev\") (subpath \"$HOME/.claude\")
   (subpath \"$HOME/.agents\") (subpath \"$HOME/.codex\") (subpath \"$HOME/.config\") (subpath \"$HOME/Documents\")
   (subpath \"$HOME/Desktop\") (subpath \"$HOME/Downloads\"))
-(allow file-read* file-write* (subpath \"$CELL\"))"
+(allow file-read* file-write* (subpath \"$CELL\"))
+(allow file-read-metadata file-write-create (literal \"$WORKROOT\"))"
+# The last rule lets \`mkdir -p\` pass over the folder of the cells: without it, the sandbox answers \"not permitted\"
+# instead of \"exists\", and the loops of ways A and B+ stop before they start. It allows nothing inside that folder.
 # sandboxed runs a command as the agent: its cell only, a fresh home, no global agent config.
 sandboxed() {
   env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" \
@@ -103,7 +107,7 @@ else
     OWNED+=("checkout/arms/b/features/$folder"); ALLOWED="$ALLOWED|checkout/arms/b/features/$folder/"
     if [ -f "$WORK/checkout/arms/b/features/$folder/feature.json" ]; then FOLDERS="$FOLDERS checkout/arms/b/features/$folder/"; else EMPTY="checkout/arms/b/features/$folder/"; fi
   done < <("$TASKS" folders "$TASK")
-  if [ "$ARM" = bp ]; then ALLOWED="$ALLOWED|\.opencode/|AGENTS\.md$"; fi
+  if [ "$ARM" = bp ]; then ALLOWED="$ALLOWED|\.opencode/|AGENTS\.md$|opencode\.json$"; fi  # as way A: its loop sets each phase's steps
   ALLOWED="$ALLOWED)"
   if [ -n "$FOLDERS" ]; then
     WHERE="The team wrote the feature's feature.json in:$FOLDERS
@@ -157,12 +161,17 @@ case "$AGENT" in
     [ "$ARM" = a ] && { echo "AGENT=reference is for ways B and B+"; exit 1; }
     "$TASKS" reference-b "$TASK" "$WORK/checkout/arms/b/features" ;;
   none) ;;
+  smoke)
+    (cd "$WORK" && sandboxed opencode run --model "$MODEL" --auto --standalone --archived --print-logs --format json \
+      "Use the write tool once: write the file smokecheck/smoke.go with the two lines 'package smokecheck' and 'const Ready = true'. Then stop." \
+      > "$AGENT_DIR/transcript.jsonl" 2> "$RUN/agent.out") ;;
   *) echo "unknown AGENT $AGENT"; exit 1 ;;
 esac
 END=$(date +%s)
 # The agent is done: its cell moves into the run's record, where no later agent can read it.
 cp -R "$AGENT_DIR/." "$RUN/agent/" 2>/dev/null
 mv "$WORK" "$RUN/work" && WORK="$RUN/work" && rm -rf "$CELL"
+[ "$AGENT" = smoke ] && { echo "$RUN"; exit 0; }
 
 # The experiment's checks.
 for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$folder/REQUEST.md" "$RUN/REQUEST.md"; done

@@ -2,7 +2,7 @@
 # A batch of runs, one at a time, in a shuffled order: checkout/runner/batch.sh <name> <models> <seed> <task> [task ...]
 # <models> is one model, or several separated by commas. Each task runs with every model, in every way of WAYS
 # (default: a b bp). The run folders are listed in runs/checkout/batches/<name>.txt, for report.py, with a timed log
-# beside it. The batch stops at the first run that the model's provider refused.
+# beside it. The batch starts only when the smoke test passes, and stops at the first run that the model's provider refused.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 NAME=$1; MODELS=$2; SEED=$3; shift 3
@@ -14,6 +14,12 @@ import sys, random
 runs = [line.split() for line in sys.stdin if line.strip()]
 random.Random(int(sys.argv[1])).shuffle(runs)
 print('\n'.join(' '.join(run) for run in runs))" "$SEED")
+# Every way's harness must load before the batch (smoke.sh); a batch never runs with a dead harness again.
+for model in ${MODELS//,/ }; do
+  if ! "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1; then
+    echo "The smoke test failed for $model: the batch does not start. See $LIST.smoke"; exit 3
+  fi
+done
 echo "$RUNS" > "$LIST.order"
 echo "$(date '+%Y-%m-%d %H:%M:%S') start: $(echo "$RUNS" | wc -l | tr -d ' ') runs" >> "$LIST.log"
 while read -r way model task; do

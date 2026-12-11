@@ -148,6 +148,19 @@ pick_closest_example() {
   esac
 }
 
+# OpenCode enforces a step limit inside a phase only through the agent's `steps` setting (the second harness survey,
+# F3 and F4): before each phase the loop writes the turns that remain into it, so the 30-turn budget is a hard limit.
+set_steps() {
+  local agent="$1" steps="$2"
+  python3 -I - opencode.json "${agent}" "${steps}" <<'PY'
+import json, sys
+path, agent, steps = sys.argv[1], sys.argv[2], int(sys.argv[3])
+config = json.load(open(path))
+config.setdefault("agents", {}).setdefault(agent, {})["steps"] = steps
+open(path, "w").write(json.dumps(config, indent=2) + "\n")
+PY
+}
+
 # Portable timeout wrapper (works on macOS without GNU coreutils).
 run_with_timeout() {
   local limit="$1"
@@ -195,6 +208,7 @@ run_opencode_phase() {
     return 124
   fi
 
+  set_steps "${extra_agent:-build}" "${rem_turns}"
   echo "[way-b+] Starting ${phase_name} (model=${MODEL}, remaining=${rem_sec}s, turns_left=${rem_turns})"
   local cmd=(opencode run --model "${MODEL}" --auto --standalone --archived --format "${out_format}")
   if [[ -n "${extra_agent}" ]]; then
@@ -280,9 +294,16 @@ echo "[way-b+] Checks passed after Phase 1 + ${REPAIR_ROUND} repair round(s) (tu
 REM_SEC="$(remaining_sec)"
 REM_TURNS="$(remaining_turns)"
 if (( SKIP_REVIEW == 0 )) && [[ "${MODEL}" != *"llama3.1:8b"* ]] && (( REM_SEC >= 180 && REM_TURNS >= 5 )); then
-  CHANGED_FILES="$(git status --short 2>/dev/null | grep -vE '^(\?\?| M) (AGENTS\.md|opencode\.json|\.opencode/)' || true)"
+  # The reviewer runs no shell command (the survey found that the shell guard refused its compound commands, and that it
+  # approved a diff it never saw): the loop gives it the diff and the checks' result.
+  git add -A -N checkout/arms/b/features 2>/dev/null || true
+  FEATURE_DIFF="$(git diff -- checkout/arms/b/features ':!*zz_generated.go' | head -n 400)"
   REVIEW_PROMPT="Audit the current feature's contracts against checkout/TEAM-RULES.md, checkout/arms/b/REFERENCE.md and the feature specification below.
-Inspect the changed files (${CHANGED_FILES}).
+The checks pass (./checkout/arms/b/plus/scripts/check.sh exits 0). This is the diff of the feature's files (the first 400 lines):
+
+\`\`\`diff
+${FEATURE_DIFF}
+\`\`\`
 If every applicable rule and edge case is satisfied, reply with exactly: REVIEW OK
 Otherwise list only concrete defects as: FILE:LINE [Rxx] defect -> exact fix (a team rule), or FILE:LINE [Bxx] defect -> exact fix (a contract mistake).
 
