@@ -4,7 +4,7 @@
 # 1. A fresh workspace with only what the arm may see, and a git baseline. The hidden tests and the task generator
 #    are not in it.
 # 2. The agent works on the task, within the time limit: way A through its own run-task.sh (its phases, repairs and
-#    reviewer), way B in one OpenCode run with its reference.
+#    no reviewer since #1401), way B in one OpenCode run with its reference.
 # 3. The experiment's own checks: the build, the hidden tests (copied in only now), the rule checks, the lines the
 #    agent wrote, and any change outside the agent's folders. Everything is kept in runs/checkout/<id>/.
 #
@@ -144,7 +144,8 @@ START=$(date +%s); STATUS=0
 case "$AGENT" in
   opencode)
     if [ "$ARM" = a ]; then
-      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      # No LLM reviewer in either loop (#1401): way A's own option turns its reviewer off until its designer removes it.
+      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" --skip-review > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120 # run-task.sh keeps its own budget; this only stops a hang
     elif [ "$ARM" = bp ]; then
       (cd "$WORK" && sandboxed ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!

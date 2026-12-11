@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Headless Way B+ runner for one feature task using OpenCode. A copy of way A's run-task.sh (frozen at e0865f7)
 # with the same phases, budgets and limits; only the checks, the prompts' pointers and the paths are way B+'s.
+# Since the polishing round it has no reviewer phase (#1401), and it sets each phase's step limit.
 #
 # Usage:
 #   ./checkout/arms/b/plus/scripts/run-task.sh <model> <feature-spec-file> [options]
@@ -12,10 +13,9 @@ set -euo pipefail
 #   --timeout-sec N    Hard wall-clock budget in seconds (default: 1200 = 20 min)
 #   --max-turns N      Max total model turns across all phases (default: 30)
 #   --output-dir DIR   Directory for OpenCode JSON transcripts and logs
-#   --skip-review      Skip the optional read-only reviewer pass
 
 if [[ $# -lt 2 ]]; then
-  echo "Usage: $0 <model> <feature-spec-file> [--max-repairs N] [--timeout-sec N] [--max-turns N] [--output-dir DIR] [--skip-review]" >&2
+  echo "Usage: $0 <model> <feature-spec-file> [--max-repairs N] [--timeout-sec N] [--max-turns N] [--output-dir DIR]" >&2
   exit 2
 fi
 
@@ -27,7 +27,6 @@ MAX_REPAIRS=2
 TIMEOUT_SEC=1200
 MAX_TURNS=30
 OUTPUT_DIR=""
-SKIP_REVIEW=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -35,7 +34,6 @@ while [[ $# -gt 0 ]]; do
     --timeout-sec) TIMEOUT_SEC="$2"; shift 2 ;;
     --max-turns)   MAX_TURNS="$2"; shift 2 ;;
     --output-dir)  OUTPUT_DIR="$2"; shift 2 ;;
-    --skip-review) SKIP_REVIEW=1; shift ;;
     *)
       echo "Unknown option: $1" >&2
       exit 2
@@ -289,67 +287,8 @@ done
 
 echo "[way-b+] Checks passed after Phase 1 + ${REPAIR_ROUND} repair round(s) (turns=${TURNS_USED}/${MAX_TURNS})."
 
-# --- Phase 3: Optional Read-Only Rule Review (Survey §2.3) ---
-# Skipped for llama3.1:8b (small context / slower local throughput) or if budget is tight.
-REM_SEC="$(remaining_sec)"
-REM_TURNS="$(remaining_turns)"
-if (( SKIP_REVIEW == 0 )) && [[ "${MODEL}" != *"llama3.1:8b"* ]] && (( REM_SEC >= 180 && REM_TURNS >= 5 )); then
-  # The reviewer runs no shell command (the survey found that the shell guard refused its compound commands, and that it
-  # approved a diff it never saw): the loop gives it the diff and the checks' result.
-  git add -A -N checkout/arms/b/features 2>/dev/null || true
-  FEATURE_DIFF="$(git diff -- checkout/arms/b/features ':!*zz_generated.go' | head -n 400)"
-  REVIEW_PROMPT="Audit the current feature's contracts against checkout/TEAM-RULES.md, checkout/arms/b/REFERENCE.md and the feature specification below.
-The checks pass (./checkout/arms/b/plus/scripts/check.sh exits 0). This is the diff of the feature's files (the first 400 lines):
-
-\`\`\`diff
-${FEATURE_DIFF}
-\`\`\`
-If every applicable rule and edge case is satisfied, reply with exactly: REVIEW OK
-Otherwise list only concrete defects as: FILE:LINE [Rxx] defect -> exact fix (a team rule), or FILE:LINE [Bxx] defect -> exact fix (a contract mistake).
-
-Feature specification:
-${SPEC_TEXT}"
-
-  if run_opencode_phase "phase3-review" "${REVIEW_PROMPT}" "reviewer" "default"; then
-    REVIEW_FILE="${OUTPUT_DIR}/phase3-review.txt"
-    if [[ -s "${REVIEW_FILE}" ]] && ! grep -q "REVIEW OK" "${REVIEW_FILE}" && grep -qE '\[[RB][0-9]{2}\]' "${REVIEW_FILE}"; then
-      REM_SEC="$(remaining_sec)"
-      REM_TURNS="$(remaining_turns)"
-      if (( REM_SEC >= 90 && REM_TURNS >= 3 )); then
-        BACKUP_DIR="${OUTPUT_DIR}/pre-review-backup"
-        mkdir -p "${BACKUP_DIR}"
-        find ./checkout/arms/b/features -name '*.go' -not -name 'zz_generated.go' | sort > "${BACKUP_DIR}/files.before"
-        if [[ -s "${BACKUP_DIR}/files.before" ]]; then
-          tar -cf "${BACKUP_DIR}/go-files.tar" -T "${BACKUP_DIR}/files.before"
-        fi
-
-        REVIEW_SNIPPET="$(grep -E '\[[RB][0-9]{2}\]' "${REVIEW_FILE}" | head -n 20 || true)"
-        FIX_PROMPT="${BASE_INSTRUCTION}
-
-A read-only audit flagged the following potential defects against TEAM-RULES.md and REFERENCE.md.
-Verify each finding in the code, fix genuine defects, then run ./checkout/arms/b/plus/scripts/check.sh until it exits 0.
-
-Audit findings:
-${REVIEW_SNIPPET}
-
-Feature specification:
-${SPEC_TEXT}"
-
-        run_opencode_phase "phase3-fix" "${FIX_PROMPT}" || true
-        if ! ./checkout/arms/b/plus/scripts/check.sh >"${CHECK_LOG}" 2>&1; then
-          echo "[way-b+] Post-review fix broke checks; restoring pre-review passing snapshot." >&2
-          find ./checkout/arms/b/features -name '*.go' -not -name 'zz_generated.go' | sort > "${BACKUP_DIR}/files.after"
-          comm -13 "${BACKUP_DIR}/files.before" "${BACKUP_DIR}/files.after" | while IFS= read -r extra_file; do
-            [[ -n "${extra_file}" ]] && rm -f "${extra_file}"
-          done
-          if [[ -f "${BACKUP_DIR}/go-files.tar" ]]; then
-            tar -xf "${BACKUP_DIR}/go-files.tar"
-          fi
-        fi
-      fi
-    fi
-  fi
-fi
+# No reviewer phase: the author dropped the LLM reviewer from both loops (#1401). The survey found no measured gain,
+# and the first full run after the polish showed three wrong findings, each against the reference.
 
 # Final authoritative check
 ./checkout/arms/b/plus/scripts/check.sh
