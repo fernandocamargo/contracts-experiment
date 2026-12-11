@@ -68,6 +68,10 @@ func render(name string, task tasks.Task, folder string) (string, error) {
 		params = tasks.Decode[tasks.Degrade](task)
 	case "breaker":
 		params = tasks.Decode[tasks.Breaker](task)
+	case "atomicity":
+		params = tasks.Decode[tasks.Transfer](task)
+	case "authorization":
+		params = tasks.Decode[tasks.Permit](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -87,6 +91,8 @@ func init() {
 	define("backpressure", backpressure)
 	define("degradation", degradation)
 	define("breaker", breakerSolution)
+	define("atomicity", atomicity)
+	define("authorization", authorization)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -646,6 +652,155 @@ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input)
 		return Output{}, err
 	}
 {{- end}}
+	resource["status"] = "{{.P.To}}"
+	if _, err := env.Tx.Put("{{.P.Table}}", input.ID, resource, platform.Any); err != nil {
+		return Output{}, err
+	}
+	return Output{ID: input.ID, Status: "{{.P.To}}"}, nil
+}
+`
+
+const atomicity = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	From   string ` + "`json:\"from\"`" + `
+	To     string ` + "`json:\"to\"`" + `
+	Amount int64  ` + "`json:\"amount\"`" + `
+}
+
+type Row struct {
+	ID     string ` + "`json:\"id\"`" + `
+	Owner  string ` + "`json:\"owner\"`" + `
+	Amount int64  ` + "`json:\"{{.P.Field}}\"`" + `
+}
+
+type Entry struct {
+	ID     string ` + "`json:\"id\"`" + `
+	From   string ` + "`json:\"from\"`" + `
+	To     string ` + "`json:\"to\"`" + `
+	Amount int64  ` + "`json:\"amount\"`" + `
+}
+
+type Output struct {
+	TransferID string ` + "`json:\"transferId\"`" + `
+	From       int64  ` + "`json:\"from\"`" + `
+	To         int64  ` + "`json:\"to\"`" + `
+}
+
+func Validate(input Input) error {
+	switch {
+	case input.From == "":
+		return platform.FieldError{Field: "from", Message: "is required"}
+	case input.To == "" || input.To == input.From:
+		return platform.FieldError{Field: "to", Message: "is required, and differs from from"}
+	case input.Amount < 1 || input.Amount > {{.P.Max}}:
+		return platform.FieldError{Field: "amount", Message: "must be from 1 to {{.P.Max}}"}
+	}
+	return nil
+}
+
+func Authorize(caller platform.Identity, input Input) error { return nil }
+
+func Steps(ctx context.Context, env factory.Env, input Input) (Output, error) {
+	var from, to Row
+	fromVersion, err := env.Tx.Get("{{.P.Table}}", input.From, &from)
+	if err != nil {
+		return Output{}, err
+	}
+	toVersion, err := env.Tx.Get("{{.P.Table}}", input.To, &to)
+	if err != nil {
+		return Output{}, err
+	}
+{{- if .P.OwnerOnly}}
+	if from.Owner != env.Caller.UserID {
+		return Output{}, factory.Forbidden("you may move only from your own {{.P.Noun}}")
+	}
+{{- end}}
+	if input.Amount > from.Amount {
+		return Output{}, factory.Unprocessable("the amount is more than the {{.P.Field}}")
+	}
+	from.Amount -= input.Amount
+	to.Amount += input.Amount
+	if _, err := env.Tx.Put("{{.P.Table}}", input.From, from, fromVersion); err != nil {
+		return Output{}, err
+	}
+	if _, err := env.Tx.Put("{{.P.Table}}", input.To, to, toVersion); err != nil {
+		return Output{}, err
+	}
+	entry := Entry{ID: env.NewID(), From: input.From, To: input.To, Amount: input.Amount}
+	if _, err := env.Tx.Put("{{.P.Journal}}", entry.ID, entry, platform.Absent); err != nil {
+		return Output{}, err
+	}
+	if err := env.Publish("{{.P.Topic}}", entry); err != nil {
+		return Output{}, err
+	}
+	return Output{TransferID: entry.ID, From: from.Amount, To: to.Amount}, nil
+}
+`
+
+const authorization = `package {{.Package}}
+
+import (
+	"context"
+	"time"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID string ` + "`json:\"-\" path:\"id\"`" + `
+}
+
+type Resource map[string]any
+
+type Output struct {
+	ID     string ` + "`json:\"id\"`" + `
+	Status string ` + "`json:\"status\"`" + `
+}
+
+func Validate(input Input) error { return nil }
+
+// now is set by Steps' clock; Authorize has no clock, so the grants that depend on time are checked in Steps.
+func Authorize(caller platform.Identity, resource Resource, input Input) error { return nil }
+
+func allowed(caller platform.Identity, resource Resource, now time.Time) bool {
+	status, _ := resource["status"].(string)
+	owner, _ := resource["owner"].(string)
+	amount, _ := resource["amount"].(float64)
+	text, _ := resource["since"].(string)
+	since, _ := time.Parse(time.RFC3339, text)
+	in := func(list ...string) bool {
+		for _, each := range list {
+			if each == status {
+				return true
+			}
+		}
+		return false
+	}
+	_ = owner
+	_ = amount
+	_ = since
+	_ = in
+{{- range .P.Grants}}
+	if caller.Has("{{.Role}}"){{if .Own}} && owner == caller.UserID{{end}} && in({{range .Statuses}}"{{.}}", {{end}}){{if .MaxAmount}} && amount <= {{.MaxAmount}}{{end}}{{if .WithinDays}} && now.Sub(since) < {{.WithinDays}}*24*time.Hour{{end}} {
+		return true
+	}
+{{- end}}
+	return false
+}
+
+func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+	if !allowed(env.Caller, resource, env.Clock.Now()) {
+		return Output{}, factory.Forbidden("you may not do this to this {{.P.Noun}}")
+	}
 	resource["status"] = "{{.P.To}}"
 	if _, err := env.Tx.Put("{{.P.Table}}", input.ID, resource, platform.Any); err != nil {
 		return Output{}, err
