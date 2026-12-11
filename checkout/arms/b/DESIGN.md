@@ -26,7 +26,7 @@ Each feature is a folder with two files the team owns: `feature.json` says **wha
 
 ## The vocabulary, as built
 
-The build (`cmd/generate`) holds one table of every contract (`cmd/generate/vocabulary.go`). The same table checks the contracts, writes the stubs, and will feed `REFERENCE.md`. A feature's `kind` and its settings decide which contracts it needs.
+The build (`cmd/generate`) holds one table of every contract (`cmd/generate/vocabulary.go`). The same table checks the contracts and writes the stubs. `REFERENCE.md` documents every contract in it, and a test (`cmd/generate/reference_test.go`) fails when a signature, a type or a `feature.json` field is missing from the reference. A feature's `kind` and its settings decide which contracts it needs.
 
 | `feature.json` | The contracts the agent writes |
 |---|---|

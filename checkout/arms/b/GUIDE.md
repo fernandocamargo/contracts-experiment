@@ -1,4 +1,4 @@
-> **Superseded** by the vocabulary in `DESIGN.md` and, next, `REFERENCE.md`. `Allowance` and `Capacity` are settings in `feature.json`, and sagas, projections and background work have contracts of their own.
+> **Superseded** by `REFERENCE.md`, the agent's reference. Do not give this page to agents. `Allowance` and `Capacity` became settings in `feature.json`, and sagas, projections and background work have contracts of their own.
 
 # How features are written here (one page)
 
