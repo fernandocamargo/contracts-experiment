@@ -93,7 +93,7 @@ if [ "$ARM" = a ]; then
   { cat "$RUN/task.md"; printf '\n## In this repository\n\nWrite the feature in the folder arms/a/features/%s/, as one Go package.\n' "$NAME"; } > "$RUN/spec.md"
   (cd "$WORK" && ./arms/a/harness/scripts/setup-workspace.sh > "$RUN/setup.txt" 2>&1) || { echo "way A's setup failed"; exit 1; }
   OWNED=("arms/a/features/$NAME")
-  ALLOWED='^(arms/a/features/'"$NAME"'/|\.opencode/|AGENTS\.md$|opencode\.json$)'
+  ALLOWED='^(arms/a/features/'"$NAME"'/|\.opencode/|AGENTS\.md$|opencode\.json$|CONFLICT\.md$)'  # CONFLICT.md: way A's stop for a spec that conflicts with the rules
 else
   # Bare way B gets no part of way B+'s harness; way B+ gets it.
   EXCLUDE=(--exclude DESIGN.md --exclude GUIDE.md); [ "$ARM" = b ] && EXCLUDE+=(--exclude checkout/arms/b/plus)
@@ -175,6 +175,7 @@ mv "$WORK" "$RUN/work" && WORK="$RUN/work" && rm -rf "$CELL"
 
 # The experiment's checks.
 for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$folder/REQUEST.md" "$RUN/REQUEST.md"; done
+[ -f "$WORK/CONFLICT.md" ] && cp "$WORK/CONFLICT.md" "$RUN/CONFLICT.md"  # way A's stop, kept as way B+'s REQUEST.md is
 # Ways B and B+ are judged on the files their agent left, as way A is: the runner does not run the generator again
 # (the audit of way B, decided by the author, #1395). An agent that never ran it leaves stale wiring, and pays for it.
 (cd "$WORK" && git add -A && git diff --cached --numstat -- "${OWNED[@]}" ':!*zz_generated.go' ':!*_test.go' > "$RUN/diff.numstat" \
