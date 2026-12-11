@@ -8,6 +8,11 @@
 # 3. The experiment's own checks: the build, the hidden tests (copied in only now), the rule checks, the lines the
 #    agent wrote, and any change outside the agent's folders. Everything is kept in runs/checkout/<id>/.
 #
+# Isolation (the second harness survey found agents reading the hidden tests): the agent works in a cell outside the
+# repository, with a fresh home folder, under a macOS sandbox that refuses the repository (hidden tests, reference
+# solutions, other runs), every other cell, ~/_dev, and the user's own agent config. OpenCode also denies directories
+# outside the workspace. The same for every way.
+#
 # LIMIT (seconds, default 1200) is the agent's wall-clock budget, the same for both arms.
 # AGENT=opencode (default), AGENT=reference (way B only: write the reference solution, a dry run of the harness), or
 # AGENT=none (the agent does nothing: every hidden check must fail).
@@ -16,8 +21,20 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ARM=$1; MODEL=$2; TASK=$3
 LIMIT=${LIMIT:-1200}; AGENT=${AGENT:-opencode}
 ID="$(date +%Y%m%d-%H%M%S)-$ARM-$(echo "$MODEL" | tr '/:' '__')-$TASK"
-RUN="$ROOT/runs/checkout/$ID"; WORK="$RUN/work"
-mkdir -p "$WORK" "$RUN/agent" "$ROOT/runs/bin"
+RUN="$ROOT/runs/checkout/$ID"
+WORKROOT=${WORKROOT:-$HOME/.cache/contracts-experiment-work}; CELL="$WORKROOT/$ID"
+WORK="$CELL/work"; AGENT_DIR="$CELL/agent"; AGENT_HOME="$CELL/home"; SHARED_GO="$HOME/.cache/contracts-experiment-go"
+mkdir -p "$WORK" "$AGENT_DIR" "$AGENT_HOME" "$SHARED_GO/gopath" "$SHARED_GO/gocache" "$RUN/agent" "$ROOT/runs/bin"
+PROFILE="(version 1)(allow default)
+(deny file-read* file-write* (subpath \"$ROOT\") (subpath \"$WORKROOT\") (subpath \"$HOME/_dev\") (subpath \"$HOME/.claude\")
+  (subpath \"$HOME/.agents\") (subpath \"$HOME/.codex\") (subpath \"$HOME/.config\") (subpath \"$HOME/Documents\")
+  (subpath \"$HOME/Desktop\") (subpath \"$HOME/Downloads\"))
+(allow file-read* file-write* (subpath \"$CELL\"))"
+# sandboxed runs a command as the agent: its cell only, a fresh home, no global agent config.
+sandboxed() {
+  env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" \
+    sandbox-exec -p "$PROFILE" "$@"
+}
 cd "$ROOT" || exit 1
 go build -o "$ROOT/runs/bin/tasks" ./checkout/cmd/tasks && go build -o "$ROOT/runs/bin/checkout-rules" ./checkout/runner/rules || exit 1
 TASKS="$ROOT/runs/bin/tasks"
@@ -50,6 +67,7 @@ if arm == 'bp':
     config["instructions"] = ["AGENTS.md"]
     for kind in ("edit", "write"):
         config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
+config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
 config["provider"] = shared["provider"]
 # The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
 config["provider"]["ollama"]["models"].update({
@@ -113,18 +131,19 @@ PROMPT
   fi
 fi
 (cd "$WORK" && git init -q -b main && git add -A && git -c user.name=experiment -c user.email=experiment@localhost commit -q -m baseline)
+cp "$RUN/spec.md" "$CELL/spec.md"
 
 START=$(date +%s); STATUS=0
 case "$AGENT" in
   opencode)
     if [ "$ARM" = a ]; then
-      (cd "$WORK" && ./arms/a/harness/scripts/run-task.sh "$MODEL" "$RUN/spec.md" --timeout-sec "$LIMIT" --output-dir "$RUN/agent" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120 # run-task.sh keeps its own budget; this only stops a hang
     elif [ "$ARM" = bp ]; then
-      (cd "$WORK" && ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$RUN/spec.md" --timeout-sec "$LIMIT" --output-dir "$RUN/agent" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      (cd "$WORK" && sandboxed ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120
     else
-      (cd "$WORK" && opencode run --model "$MODEL" --auto --standalone --archived --format json "$(cat "$RUN/spec.md")" > "$RUN/agent/transcript.jsonl" 2> "$RUN/agent.out") & AGENTPID=$!
+      (cd "$WORK" && sandboxed opencode run --model "$MODEL" --auto --standalone --archived --format json "$(cat "$RUN/spec.md")" > "$AGENT_DIR/transcript.jsonl" 2> "$RUN/agent.out") & AGENTPID=$!
       GRACE=0
     fi
     # The watcher stops a run past its budget. Its sleep must not hold the run's output open after the agent ends.
@@ -138,6 +157,9 @@ case "$AGENT" in
   *) echo "unknown AGENT $AGENT"; exit 1 ;;
 esac
 END=$(date +%s)
+# The agent is done: its cell moves into the run's record, where no later agent can read it.
+cp -R "$AGENT_DIR/." "$RUN/agent/" 2>/dev/null
+mv "$WORK" "$RUN/work" && WORK="$RUN/work" && rm -rf "$CELL"
 
 # The experiment's checks.
 for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$folder/REQUEST.md" "$RUN/REQUEST.md"; done
