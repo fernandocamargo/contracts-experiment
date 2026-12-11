@@ -435,6 +435,10 @@ func build(dir string, feature *Feature) (string, error) {
 	}
 	present := map[string]bool{}
 	for _, each := range contracts {
+		if found.types[each.name] != nil {
+			problems = append(problems, fmt.Sprintf("type %s has the name of the contract %s. Give the type another name.", each.name, each.name))
+			continue
+		}
 		function := found.functions[each.name]
 		switch {
 		case function == nil && each.required:

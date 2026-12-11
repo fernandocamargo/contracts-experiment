@@ -141,3 +141,9 @@ func TestANewFeatureGetsAStubOfEveryContract(test *testing.T) {
 		test.Error("the stub holds an optional contract")
 	}
 }
+
+func TestATypeNamedLikeAContractIsNamed(test *testing.T) {
+	root := test.TempDir()
+	feature(test, root, "show-payment", spec, good+"\ntype Steps struct{}\n")
+	expect(test, run(test, root), "type Steps has the name of the contract Steps")
+}

@@ -33,6 +33,10 @@ func B(task tasks.Task) (string, error) {
 	switch task.Family {
 	case "idempotency":
 		params = tasks.Decode[tasks.Money](task)
+	case "optimistic":
+		params = tasks.Decode[tasks.Update](task)
+	case "pessimistic":
+		params = tasks.Decode[tasks.Claim](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -42,6 +46,8 @@ func B(task tasks.Task) (string, error) {
 }
 
 func init() {
+	define("optimistic", optimistic)
+	define("pessimistic", pessimistic)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -121,3 +127,132 @@ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input)
 }
 `)
 }
+
+const optimistic = `package {{.Package}}
+
+import (
+	"context"
+	"unicode/utf8"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID    string ` + "`json:\"-\" path:\"id\"`" + `
+	Value string ` + "`json:\"{{.P.Field}}\"`" + `
+}
+
+type Resource struct {
+	ID     string ` + "`json:\"id\"`" + `
+	Owner  string ` + "`json:\"owner\"`" + `
+	Status string ` + "`json:\"status,omitempty\"`" + `
+	Value  string ` + "`json:\"{{.P.Field}}\"`" + `
+}
+
+type Output struct {
+	ID    string ` + "`json:\"id\"`" + `
+	Value string ` + "`json:\"{{.P.Field}}\"`" + `
+}
+
+func Validate(input Input) error {
+{{- if .P.Choices}}
+	for _, choice := range []string{ {{- range .P.Choices}}"{{.}}", {{end -}} } {
+		if input.Value == choice {
+			return nil
+		}
+	}
+	return platform.FieldError{Field: "{{.P.Field}}", Message: "is not one of the choices"}
+{{- else}}
+	if count := utf8.RuneCountInString(input.Value); count < 1 || count > {{.P.MaxLength}} {
+		return platform.FieldError{Field: "{{.P.Field}}", Message: "must have 1 to {{.P.MaxLength}} characters"}
+	}
+	return nil
+{{- end}}
+}
+
+var _ = utf8.RuneLen
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error {
+{{- if .P.OwnerOnly}}
+	if caller.Has("customer") && !caller.Has("support") && resource.Owner != caller.UserID {
+		return factory.Forbidden("you may change only your own {{.P.Noun}}")
+	}
+{{- end}}
+	return nil
+}
+
+func Apply(ctx context.Context, env factory.Env, resource Resource, input Input) (Resource, Output, error) {
+{{- if .P.Open}}
+	if resource.Status != "{{.P.Open}}" {
+		return resource, Output{}, factory.Conflict("the {{.P.Noun}} is not {{.P.Open}}")
+	}
+{{- end}}
+	resource.Value = input.Value
+	return resource, Output{ID: resource.ID, Value: resource.Value}, nil
+}
+`
+
+const pessimistic = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID       string ` + "`json:\"-\" path:\"id\"`" + `
+	Quantity int    ` + "`json:\"quantity\"`" + `
+}
+
+type Taken struct {
+	ID       string ` + "`json:\"id\"`" + `
+	Customer string ` + "`json:\"customer\"`" + `
+	Quantity int    ` + "`json:\"quantity\"`" + `
+}
+
+type Resource struct {
+	ID       string  ` + "`json:\"id\"`" + `
+	Capacity int     ` + "`json:\"capacity\"`" + `
+	Claims   []Taken ` + "`json:\"claims\"`" + `
+}
+
+type Output struct {
+	ClaimID  string ` + "`json:\"claimId\"`" + `
+	Quantity int    ` + "`json:\"quantity\"`" + `
+	Left     int    ` + "`json:\"left\"`" + `
+}
+
+func Validate(input Input) error {
+	if input.Quantity < 1 || input.Quantity > {{.P.MaxQuantity}} {
+		return platform.FieldError{Field: "quantity", Message: "must be from 1 to {{.P.MaxQuantity}}"}
+	}
+	return nil
+}
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error { return nil }
+
+func Claim(ctx context.Context, env factory.Env, resource Resource, input Input) (Resource, Output, error) {
+	taken, mine := 0, 0
+	for _, claim := range resource.Claims {
+		taken += claim.Quantity
+		if claim.Customer == env.Caller.UserID {
+			mine += claim.Quantity
+		}
+	}
+	if resource.Capacity-taken < input.Quantity {
+		return resource, Output{}, factory.Conflict("not enough are free")
+	}
+{{- if .P.PerCustomer}}
+	if mine+input.Quantity > {{.P.PerCustomer}} {
+		return resource, Output{}, factory.Conflict("you hold the most you may")
+	}
+{{- end}}
+	_ = mine
+	claim := Taken{ID: env.NewID(), Customer: env.Caller.UserID, Quantity: input.Quantity}
+	resource.Claims = append(resource.Claims, claim)
+	return resource, Output{ClaimID: claim.ID, Quantity: claim.Quantity, Left: resource.Capacity - taken - input.Quantity}, nil
+}
+`
