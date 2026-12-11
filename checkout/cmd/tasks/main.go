@@ -80,6 +80,13 @@ func main() {
 			if name != task.Name {
 				spec = task.Extra[name]
 			}
+			if spec == nil {
+				// The team cannot express the feature with the factory's kinds yet: the folder starts empty.
+				if err := os.MkdirAll(filepath.Join(argument(3), name), 0o755); err != nil {
+					fail(err.Error())
+				}
+				continue
+			}
 			encoded, _ := json.MarshalIndent(spec, "", "  ")
 			write(filepath.Join(argument(3), name, "feature.json"), string(encoded)+"\n")
 		}

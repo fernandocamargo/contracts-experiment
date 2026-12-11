@@ -151,8 +151,8 @@
  ],
  "degradation-2": [
   "every_part",
-  "the_optional_service_refusing",
   "the_optional_service_down",
+  "the_optional_service_refusing",
   "identity_and_tenants"
  ],
  "degradation-3": [
@@ -164,8 +164,8 @@
  ],
  "degradation-4": [
   "every_part",
-  "the_optional_service_down",
   "the_optional_service_refusing",
+  "the_optional_service_down",
   "identity_and_tenants"
  ],
  "delivery-1": [
@@ -199,6 +199,29 @@
   "tenants",
   "events_that_can_never_succeed",
   "a_failure_that_can_pass"
+ ],
+ "growth-1": [
+  "a_signed_delivery",
+  "the_same_event_again",
+  "a_failure_that_can_pass",
+  "a_partner_that_stays_down",
+  "a_refusal",
+  "events_that_can_never_succeed"
+ ],
+ "growth-2": [
+  "a_signed_delivery",
+  "the_same_event_again",
+  "a_failure_that_can_pass",
+  "a_partner_that_stays_down",
+  "a_refusal",
+  "events_that_can_never_succeed"
+ ],
+ "growth-3": [
+  "rows_past_their_time_change_once"
+ ],
+ "growth-4": [
+  "rows_past_their_time_change_once",
+  "a_release_that_fails"
  ],
  "idempotency-1": [
   "identity_and_tenants",
@@ -354,8 +377,8 @@
   "the_step_reserve_down",
   "the_step_label_refused",
   "the_step_label_down",
-  "the_step_price_refused",
   "the_step_price_down",
+  "the_step_price_refused",
   "the_step_capture_refused",
   "the_step_capture_down",
   "the_final_write_fails",
@@ -377,8 +400,8 @@
   "every_step_succeeds",
   "independent_steps_run_in_parallel",
   "repeated_requests",
-  "the_step_price_refused",
   "the_step_price_down",
+  "the_step_price_refused",
   "the_step_fraud_refused",
   "the_step_fraud_down",
   "the_step_authorize_refused",

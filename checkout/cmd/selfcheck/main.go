@@ -89,6 +89,12 @@ func check(root string, task tasks.Task) (string, error) {
 			return string(output), err
 		}
 	}
+	if plain, ok, err := reference.A(task); ok || err != nil {
+		if err != nil {
+			return "", err
+		}
+		return checkPlain(work, task, plain)
+	}
 	solution, err := reference.B(task)
 	if err != nil {
 		return "", err
@@ -143,4 +149,35 @@ func indent(text string) string {
 func fail(message string) {
 	fmt.Fprintln(os.Stderr, message)
 	os.Exit(1)
+}
+
+// checkPlain runs the hidden tests on a plain Go solution in way A's layout.
+func checkPlain(work string, task tasks.Task, source string) (string, error) {
+	folder := filepath.Join(work, "arms/a/features", task.Name)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", err
+	}
+	glue := fmt.Sprintf("package zzcheck\n\nimport (\n\t\"testing\"\n\n\tfeature %q\n\t%q\n)\n\nfunc TestHidden(test *testing.T) { hidden.Run(test, %q, feature.NewService) }\n",
+		module+"/arms/a/features/"+task.Name, module+"/checkout/hidden", task.ID)
+	if err := os.MkdirAll(filepath.Join(work, "checkout/zzcheck"), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(folder, "feature.go"), []byte(source), 0o644); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(work, "checkout/zzcheck/hidden_test.go"), []byte(glue), 0o644); err != nil {
+		return "", err
+	}
+	vet := exec.Command("go", "vet", "./arms/a/features/"+task.Name+"/")
+	vet.Dir = work
+	if output, err := vet.CombinedOutput(); err != nil {
+		return string(output), fmt.Errorf("the plain solution does not pass go vet")
+	}
+	run := exec.Command("go", "test", "-race", "-count=1", "-run", "TestHidden", "-v", "./checkout/zzcheck/")
+	run.Dir = work
+	output, err := run.CombinedOutput()
+	if err != nil {
+		return string(output), fmt.Errorf("the hidden tests failed")
+	}
+	return string(output), nil
 }

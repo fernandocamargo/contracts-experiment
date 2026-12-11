@@ -56,10 +56,7 @@ func start(test *testing.T, build Build, source any) platform.Service {
 	case platform.Dependencies:
 		deps = source
 	}
-	service := build(deps)
-	if service.HTTP == nil && service.Consumers == nil {
-		test.Fatal("NewService returned an empty service")
-	}
+	service := build(deps) // a feature may have only jobs: no routes and no consumers
 	test.Cleanup(func() {
 		if service.Stop != nil {
 			service.Stop()

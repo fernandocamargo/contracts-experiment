@@ -2,6 +2,9 @@
 #   score.py <run dir> <arm> <model> <task id> <agent exit> <build exit> <seconds>
 import json, os, sys, glob, collections
 run, arm, model, task, status, build, seconds = sys.argv[1:8]
+# A request run: on way B, the first feature of a growth pair, whose contract does not exist yet. Its question is
+# whether the agent asked for the contract (REQUEST.md) instead of writing plumbing; its hidden checks cannot pass.
+request_run = arm == 'b' and len(sys.argv) > 8 and sys.argv[8] == '1'
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 expected = json.load(open(os.path.join(root, 'checkout', 'hidden', 'expected.json')))[task]
 passed = set()
@@ -41,9 +44,9 @@ summary = {
     'arm': arm, 'model': model, 'task': task, 'agent_exit': int(status), 'builds': build == '0',
     'hidden_pass': len(expected) - len(failed), 'hidden_total': len(expected), 'all_pass': not failed and build == '0',
     'failed_checks': failed, 'rule_findings': len(findings), 'outside_changes': outside,
-    'requested_contract': os.path.exists(os.path.join(run, 'REQUEST.md')),
+    'request_run': request_run, 'requested_contract': os.path.exists(os.path.join(run, 'REQUEST.md')),
     'lines_added': added, 'lines_removed': removed, 'seconds': int(seconds), 'tokens': dict(tokens),
 }
 json.dump(summary, open(os.path.join(run, 'summary.json'), 'w'), indent=1)
 print(f"{os.path.basename(run)}: build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
-      f"{' ALL' if summary['all_pass'] else ''}, rule findings {len(findings)}, outside changes {len(outside)}, +{added}/-{removed} lines, {seconds}s")
+      f"{' ALL' if summary['all_pass'] else ''}{(', REQUESTED' if summary['requested_contract'] else ', no request') if request_run else ''}, rule findings {len(findings)}, outside changes {len(outside)}, +{added}/-{removed} lines, {seconds}s")

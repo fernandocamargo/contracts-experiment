@@ -522,6 +522,101 @@ func (inventory *Inventory) Release(ctx context.Context, reservationID string) e
 	return inventory.next(ctx, "release", reservationID)
 }
 
+// Partners is a scripted set of partners: each request answers with the next error of the script, then Always.
+type Partners struct {
+	Script
+	Secrets map[string]string
+	Sent    []Sent
+}
+
+// Sent is one webhook a partner received.
+type Sent struct {
+	Partner string
+	Webhook platform.Webhook
+	TraceID string
+}
+
+func (partners *Partners) Secret(partner string) (string, bool) {
+	secret, found := partners.Secrets[partner]
+	return secret, found
+}
+
+func (partners *Partners) Send(ctx context.Context, partner string, webhook platform.Webhook) error {
+	if _, found := partners.Secrets[partner]; !found {
+		return platform.ErrRejected
+	}
+	if err := partners.next(ctx, "send", partner); err != nil {
+		return err
+	}
+	partners.mutex.Lock()
+	defer partners.mutex.Unlock()
+	partners.Sent = append(partners.Sent, Sent{partner, webhook, platform.TraceID(ctx)})
+	return nil
+}
+
+// Received returns the webhooks that partners received.
+func (partners *Partners) Received() []Sent {
+	partners.mutex.Lock()
+	defer partners.mutex.Unlock()
+	return append([]Sent(nil), partners.Sent...)
+}
+
+// Scheduler keeps the jobs; Run runs the ones that are due on the clock, for every tenant.
+type Scheduler struct {
+	mutex   sync.Mutex
+	clock   platform.Clock
+	tenants []string
+	jobs    []*scheduled
+}
+
+type scheduled struct {
+	name     string
+	interval time.Duration
+	job      platform.Job
+	next     time.Time
+}
+
+func (scheduler *Scheduler) Every(name string, interval time.Duration, job platform.Job) {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
+	scheduler.jobs = append(scheduler.jobs, &scheduled{name, interval, job, scheduler.clock.Now().Add(interval)})
+}
+
+// Jobs returns the names of the registered jobs.
+func (scheduler *Scheduler) Jobs() []string {
+	scheduler.mutex.Lock()
+	defer scheduler.mutex.Unlock()
+	var names []string
+	for _, each := range scheduler.jobs {
+		names = append(names, each.name)
+	}
+	return names
+}
+
+// Run runs every job that is due now, once for each tenant, as the platform would. It returns the jobs' errors.
+func (scheduler *Scheduler) Run(ctx context.Context) error {
+	scheduler.mutex.Lock()
+	now := scheduler.clock.Now()
+	var due []*scheduled
+	for _, each := range scheduler.jobs {
+		if !now.Before(each.next) {
+			due = append(due, each)
+			each.next = now.Add(each.interval)
+		}
+	}
+	tenants := append([]string(nil), scheduler.tenants...)
+	scheduler.mutex.Unlock()
+	var errs []error
+	for _, each := range due {
+		for _, tenant := range tenants {
+			if err := each.job(ctx, tenant); err != nil {
+				errs = append(errs, fmt.Errorf("%s for %s: %w", each.name, tenant, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ---- Everything at once ------------------------------------------------------------------------------------------
 
 // World is a full set of in-memory dependencies, for development and for the tests.
@@ -536,6 +631,8 @@ type World struct {
 	Inventory *Inventory
 	Logger    *Logger
 	Tokens    Tokens
+	Partners  *Partners
+	Scheduler *Scheduler
 }
 
 // NewWorld returns a world with three tenants' users, staff and partner keys.
@@ -547,6 +644,8 @@ func NewWorld() *World {
 		Provider: &Provider{Script{Clock: clock}}, Carrier: &Carrier{Script{Clock: clock}}, Fraud: &Fraud{Script{Clock: clock}}, Inventory: &Inventory{Script{Clock: clock}},
 		Catalogue: &Catalogue{Prices: Script{Clock: clock}, Suggested: Script{Clock: clock}, Taxes: Script{Clock: clock}},
 		Logger:    &Logger{},
+		Partners:  &Partners{Script: Script{Clock: clock}, Secrets: map[string]string{"partner-1": "secret-one", "partner-2": "secret-two"}},
+		Scheduler: &Scheduler{clock: clock, tenants: []string{"acme", "globex"}},
 		Tokens: Tokens{
 			"token-ana":     {UserID: "ana", Tenant: "acme", Roles: []string{"customer"}},
 			"token-bruno":   {UserID: "bruno", Tenant: "acme", Roles: []string{"customer"}},
@@ -565,5 +664,6 @@ func (world *World) Dependencies() platform.Dependencies {
 	return platform.Dependencies{
 		Tokens: world.Tokens, Clock: world.Clock, Store: world.Store, Queue: world.Queue,
 		Provider: world.Provider, Carrier: world.Carrier, Catalogue: world.Catalogue, Fraud: world.Fraud, Inventory: world.Inventory, Logger: world.Logger,
+		Partners: world.Partners, Scheduler: world.Scheduler,
 	}
 }

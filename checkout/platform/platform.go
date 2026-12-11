@@ -229,6 +229,34 @@ type Fraud interface {
 	Score(ctx context.Context, orderID string, amount Money) (int, error)
 }
 
+// ---- Partners -----------------------------------------------------------------------------------------------------
+
+// Webhook is one request to a partner's webhook address.
+type Webhook struct {
+	Headers map[string]string `json:"headers"`
+	Body    []byte            `json:"body"`
+}
+
+// Partners reaches the partners' webhook addresses. The platform knows each partner's address and shared secret.
+type Partners interface {
+	// Secret returns the secret the partner and the team share, for signatures. false: no such partner.
+	Secret(partner string) (string, bool)
+	// Send posts one request to the partner. ErrUnavailable or ErrTimeout: a retry may help. ErrRejected: the
+	// partner refused the request, and a retry never helps.
+	Send(ctx context.Context, partner string, webhook Webhook) error
+}
+
+// ---- Time-based work ---------------------------------------------------------------------------------------------
+
+// Job is work that runs on time, for one tenant.
+type Job func(ctx context.Context, tenant string) error
+
+// Scheduler runs work on time. Every registers a job: the platform runs it about once each interval, for each
+// tenant, on one instance of the service. A job that fails runs again at its next time.
+type Scheduler interface {
+	Every(name string, interval time.Duration, job Job)
+}
+
 // ---- Tracing and logs -------------------------------------------------------------------------------------------
 
 type traceKey struct{}
@@ -280,6 +308,8 @@ type Dependencies struct {
 	Fraud     Fraud
 	Inventory Inventory
 	Logger    Logger
+	Partners  Partners
+	Scheduler Scheduler
 }
 
 // Service is what the hidden tests build: the HTTP routes, the queue consumers, and background work.

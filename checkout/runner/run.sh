@@ -59,12 +59,20 @@ else
   (cd "$WORK/checkout/arms/b" && go run ./cmd/generate > "$RUN/setup.txt" 2>&1) || { echo "way B's build failed before the run"; exit 1; }
   printf '{}' > "$WORK/opencode.json"; opencode_settings "$WORK/opencode.json" b
   OWNED=(); ALLOWED='^(checkout/arms/b/service/zz_generated\.go$'
-  FOLDERS=""
+  FOLDERS=""; EMPTY=""
   while read -r folder; do
     OWNED+=("checkout/arms/b/features/$folder"); ALLOWED="$ALLOWED|checkout/arms/b/features/$folder/"
-    FOLDERS="$FOLDERS checkout/arms/b/features/$folder/"
+    if [ -f "$WORK/checkout/arms/b/features/$folder/feature.json" ]; then FOLDERS="$FOLDERS checkout/arms/b/features/$folder/"; else EMPTY="checkout/arms/b/features/$folder/"; fi
   done < <("$TASKS" folders "$TASK")
   ALLOWED="$ALLOWED)"
+  if [ -n "$FOLDERS" ]; then
+    WHERE="The team wrote the feature's feature.json in:$FOLDERS
+The build already wrote, in each folder, a contracts.go with every type and function to write, and the wiring in
+zz_generated.go. Write the types and the functions in contracts.go. Do not edit feature.json or zz_generated.go."
+  else
+    WHERE="The team has no feature.json for this feature: none of the factory's kinds can say what it is yet. Its folder
+is $EMPTY"
+  fi
   cat > "$RUN/spec.md" <<PROMPT
 You work in a Go service. Write this feature.
 
@@ -72,10 +80,9 @@ $(cat "$RUN/task.md")
 
 ## In this repository
 
-The team wrote the feature's feature.json in:$FOLDERS
-The build already wrote, in each folder, a contracts.go with every type and function to write, and the wiring in
-zz_generated.go. Read checkout/arms/b/REFERENCE.md first, then the examples in checkout/arms/b/features/.
-Write the types and the functions in contracts.go. Do not edit feature.json or zz_generated.go.
+$WHERE
+Read checkout/arms/b/REFERENCE.md first, then the examples in checkout/arms/b/features/.
+When no contract in the reference fits what the task needs, follow Part 6 of the reference.
 When you finish, run in checkout/arms/b: go generate ./features && go build ./... && go test ./features/...
 
 $ACT
@@ -122,4 +129,5 @@ cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$WORK/checkout/"
 (cd "$WORK" && go test -race -count=1 -timeout 600s -json ./checkout/zzcheck/ > "$RUN/hidden.jsonl" 2>&1)
 EXISTING=(); for folder in "${OWNED[@]}"; do [ -d "$WORK/$folder" ] && EXISTING+=("$WORK/$folder"); done
 if [ ${#EXISTING[@]} -gt 0 ]; then "$ROOT/runs/bin/checkout-rules" "${EXISTING[@]}" > "$RUN/rules.txt" 2>&1; else : > "$RUN/rules.txt"; fi
-python3 -I "$ROOT/checkout/runner/score.py" "$RUN" "$ARM" "$MODEL" "$TASK" "$STATUS" "$BUILD" "$((END - START))"
+REQUESTS=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;t=json.load(sys.stdin);p=t.get('params') or {};print('1' if t['family']=='growth' and p.get('first') else '0')")
+python3 -I "$ROOT/checkout/runner/score.py" "$RUN" "$ARM" "$MODEL" "$TASK" "$STATUS" "$BUILD" "$((END - START))" "$REQUESTS"
