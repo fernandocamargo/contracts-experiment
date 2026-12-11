@@ -43,11 +43,17 @@ export async function check(directory: string, command: string, args: string[], 
   }
 }
 
-export async function checkContracts(directory: string): Promise<string> {
+export async function checkContracts(directory: string, files: string[]): Promise<string> {
   const generated = await check(path.join(directory, "checkout/arms/b"), "go", ["generate", "./features"], "go generate ./features");
   if (generated) return generated;
   const built = await check(directory, "go", ["build", "./..."], "go build ./...");
   if (built) return built;
+  // An edited test file: compile its package's tests too, so a test's syntax error shows at once (#1407).
+  const tests = [...new Set(files.filter((file) => file.endsWith("_test.go")).map((file) => `./${path.dirname(file)}`))];
+  if (tests.length > 0) {
+    const compiled = await check(directory, "go", ["test", "-run", "^$", ...tests], "go test -run ^$");
+    if (compiled) return compiled;
+  }
   const binary = path.join(directory, ".opencode", "bin", "contractcheck");
   const linted = existsSync(binary)
     ? await check(directory, binary, ["checkout/arms/b/features"], "contractcheck")
@@ -55,10 +61,19 @@ export async function checkContracts(directory: string): Promise<string> {
   return linted ?? "go generate: OK | go build: OK | contractcheck: 0 findings";
 }
 
-export function touchesGo(event: ToolEvent): boolean {
-  if (event.tool === "patch") return String(event.input?.patchText ?? "").includes(".go");
-  if (event.tool === "edit" || event.tool === "write") return String(event.input?.path ?? "").endsWith(".go");
-  return false;
+// The Go files that a tool call changed: the path of an edit or a write, or each file header of a patch (#1407).
+export function goFiles(event: ToolEvent, directory: string): string[] {
+  const paths =
+    event.tool === "patch"
+      ? [...String(event.input?.patchText ?? "").matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map(
+          (match) => (match[1] ?? match[2]).trim(),
+        )
+      : event.tool === "edit" || event.tool === "write"
+        ? [String(event.input?.path ?? "")]
+        : [];
+  return paths
+    .filter((file) => file.endsWith(".go"))
+    .map((file) => (path.isAbsolute(file) ? path.relative(directory, file) : file));
 }
 
 export function append(event: ToolEvent, report: string): void {
@@ -74,8 +89,9 @@ export default {
   async setup(context: Context) {
     const directory = context.location.directory;
     await context.tool.hook("execute.after", async (event) => {
-      if (event.status !== "completed" || !touchesGo(event)) return;
-      append(event, await checkContracts(directory));
+      if (event.status !== "completed") return;
+      const files = goFiles(event, directory);
+      if (files.length > 0) append(event, await checkContracts(directory, files));
     });
   },
 };

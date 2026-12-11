@@ -6,11 +6,11 @@ These steps start one isolated Way A run from a fresh copy of the repository and
 
 1. **Go** on `PATH` (tested with `go1.27.5`).
 2. **OpenCode CLI** on `PATH` (tested with `opencode 2.4.0`).
-3. **For local models (`qwen3-coder:30b`, `llama3.1:8b`):** Ollama running at `http://localhost:11434` with sufficient context length (Survey §2.14). Verify active context size before launching a batch:
+3. **For local models (`qwen3-coder:30b`, `gpt-oss:20b`, `llama3.1:8b`):** Ollama running at `http://localhost:11434` with sufficient context length (`65536` for `qwen3-coder:30b` and `gpt-oss:20b`, `32768` for `llama3.1:8b`). Verify active context size before launching a batch:
    ```bash
    ollama ps
    ```
-   Ensure `CONTEXT` is at least `65536` for `qwen3-coder:30b` and at least `32768` for `llama3.1:8b` (e.g., set `OLLAMA_CONTEXT_LENGTH=65536` when starting the Ollama server or create Modelfile aliases with `PARAMETER num_ctx`).
+   Ensure `CONTEXT` matches the `-64k` / `-32k` target (e.g., set `OLLAMA_CONTEXT_LENGTH=65536` or use the `-64k` / `-32k` Modelfile aliases declared in `opencode.json`).
 4. **No internet required** during the run except the model API when running `opencode/deepseek-v4.1-flash-free`. All Go libraries (`kit/*`) and the custom linter (`tools/rulecheck`) use the Go standard library only.
 
 ## 2. Prepare a Fresh Workspace
@@ -54,19 +54,19 @@ Run `arms/a/harness/scripts/run-task.sh` with one of the three experiment model 
 ```
 
 What `run-task.sh` does automatically:
-1. Calls `./arms/a/harness/scripts/setup-workspace.sh` to copy `AGENTS.md`, `opencode.json`, and `.opencode/` to the workspace root and pre-build `.opencode/bin/rulecheck`.
-2. Runs Phase 1 (`opencode run --model <MODEL> --auto --standalone --archived --format json`) with the protocol's mandatory working instruction and the feature spec (plus a 2-file fast-start hint to `KIT-API.md` and the closest example on `llama3.1:8b`).
-3. Runs `./arms/a/harness/scripts/check.sh` (`go build`, `go vet`, `rulecheck`, mandatory feature `*_test.go` gate, and `go test -race -count=1` on non-harness packages; pass `--all` to also run harness self-tests).
-4. Tracks cumulative model turns (`--max-turns 30`) and wall-clock time (`--timeout-sec 1200`) across all phases; if `check.sh` fails and budget remains, runs up to `--max-repairs 2` fresh-context repair rounds with only the failing check output, changed file list, and spec.
-5. On non-8B models when `check.sh` passes and budget remains (>= 180s and >= 5 turns), runs one read-only `--agent reviewer` pass and (only if a concrete `[Rxx]` defect is reported) one rollback-guarded fix round.
-6. Writes all OpenCode transcripts (`phase*.jsonl`, `phase*.stderr`, `check.log`) into `--output-dir` and exits with `check.sh`'s status code.
+1. Calls `./arms/a/harness/scripts/setup-workspace.sh` to install `AGENTS.md`, `.opencode/`, pre-built `.opencode/bin/rulecheck`, and merge `opencode.json` (preserving any runner-added permissions or providers).
+2. Writes the remaining turn budget into `agents.build.steps` in `opencode.json` before each phase, enforcing `--max-turns 30` inside OpenCode 2.4 rather than only between phases.
+3. Runs Phase 1 (`opencode run --model <MODEL> --auto --standalone --archived --format json --print-logs`) with the protocol's mandatory working instruction, the feature spec, the `CONFLICT.md` escape hatch, and a 2-file fast-start hint to `KIT-API.md` and the closest example on `llama3.1:8b`.
+4. Runs `./arms/a/harness/scripts/check.sh` (`go build`, `go vet`, `rulecheck`, `CONFLICT.md` validation, mandatory non-stub feature package + real `Test*` gate, and `go test -race -count=1` on non-harness packages; pass `--all` to also run harness self-tests).
+5. Tracks cumulative model turns (`--max-turns 30`) and wall-clock time (`--timeout-sec 1200`) across phases; if `check.sh` fails and budget remains, runs up to `--max-repairs 2` fresh-context repair rounds with only the failing check output, changed file list, and spec.
+6. Writes all OpenCode transcripts (`phase*.jsonl`, `phase*.stderr` with server/plugin logs, `check.log`) into `--output-dir` and exits with `check.sh`'s status code.
 
 ### Optional Flags
 
 - `--max-repairs N`: override the default `2` fresh-context repair rounds.
 - `--timeout-sec N`: override the default `1200` seconds (20 minutes).
 - `--max-turns N`: override the default `30` cumulative model turns across phases.
-- `--skip-review`: skip the Phase 3 read-only reviewer pass on all models.
+- `--skip-review`: deprecated no-op retained for runner compatibility (the Phase 3 LLM reviewer was removed).
 
 ## 4. Alternative: Manual Single-Shot Run
 

@@ -13,7 +13,41 @@ if [[ ! -f "${REPO_ROOT}/go.mod" || ! -d "${HARNESS_DIR}" ]]; then
 fi
 
 cp "${HARNESS_DIR}/AGENTS.md" "${REPO_ROOT}/AGENTS.md"
-cp "${HARNESS_DIR}/opencode.json" "${REPO_ROOT}/opencode.json"
+
+# Preserve runner-added opencode.json fields (such as permission.external_directory or provider overrides)
+# when opencode.json already exists in the workspace.
+if [[ -f "${REPO_ROOT}/opencode.json" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 - "${HARNESS_DIR}/opencode.json" "${REPO_ROOT}/opencode.json" <<'PY'
+import json, sys
+
+base_path, dst_path = sys.argv[1], sys.argv[2]
+with open(base_path, "r", encoding="utf-8") as f:
+    base = json.load(f)
+try:
+    with open(dst_path, "r", encoding="utf-8") as f:
+        existing = json.load(f)
+except Exception:
+    existing = {}
+
+def merge(defaults, override):
+    if isinstance(defaults, dict) and isinstance(override, dict):
+        out = dict(defaults)
+        for k, v in override.items():
+            if k in out:
+                out[k] = merge(out[k], v)
+            else:
+                out[k] = v
+        return out
+    return override
+
+merged = merge(base, existing)
+with open(dst_path, "w", encoding="utf-8") as f:
+    json.dump(merged, f, indent=2)
+    f.write("\n")
+PY
+else
+  cp "${HARNESS_DIR}/opencode.json" "${REPO_ROOT}/opencode.json"
+fi
 
 rm -rf "${REPO_ROOT}/.opencode"
 cp -R "${HARNESS_DIR}/.opencode" "${REPO_ROOT}/.opencode"

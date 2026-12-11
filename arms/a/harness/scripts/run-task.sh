@@ -11,10 +11,9 @@ set -euo pipefail
 #   --timeout-sec N    Hard wall-clock budget in seconds (default: 1200 = 20 min)
 #   --max-turns N      Max total model turns across all phases (default: 30)
 #   --output-dir DIR   Directory for OpenCode JSON transcripts and logs
-#   --skip-review      Skip the optional read-only reviewer pass
 
 if [[ $# -lt 2 ]]; then
-  echo "Usage: $0 <model> <feature-spec-file> [--max-repairs N] [--timeout-sec N] [--max-turns N] [--output-dir DIR] [--skip-review]" >&2
+  echo "Usage: $0 <model> <feature-spec-file> [--max-repairs N] [--timeout-sec N] [--max-turns N] [--output-dir DIR]" >&2
   exit 2
 fi
 
@@ -26,7 +25,6 @@ MAX_REPAIRS=2
 TIMEOUT_SEC=1200
 MAX_TURNS=30
 OUTPUT_DIR=""
-SKIP_REVIEW=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -34,7 +32,8 @@ while [[ $# -gt 0 ]]; do
     --timeout-sec) TIMEOUT_SEC="$2"; shift 2 ;;
     --max-turns)   MAX_TURNS="$2"; shift 2 ;;
     --output-dir)  OUTPUT_DIR="$2"; shift 2 ;;
-    --skip-review) SKIP_REVIEW=1; shift ;;
+    # Deprecated no-op: Phase 3 LLM reviewer was removed (Survey 2 F4 / Fashion); accepted for runner compatibility.
+    --skip-review) shift ;;
     *)
       echo "Unknown option: $1" >&2
       exit 2
@@ -76,6 +75,37 @@ remaining_sec() {
 
 remaining_turns() {
   echo $(( MAX_TURNS - TURNS_USED ))
+}
+
+# Enforce the remaining turn budget inside OpenCode 2.4 via agents.build.steps (Survey 2 T5 / F3).
+set_agent_steps() {
+  local steps="$1"
+  local cfg="opencode.json"
+  if [[ ! -f "${cfg}" ]] || ! command -v python3 >/dev/null 2>&1; then
+    return 0
+  fi
+  python3 - "${cfg}" "${steps}" <<'PY'
+import json, os, sys
+
+cfg_path = sys.argv[1]
+steps = max(1, int(sys.argv[2]))
+with open(cfg_path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+agents = data.get("agents")
+if not isinstance(agents, dict):
+    agents = {}
+build = agents.get("build")
+if not isinstance(build, dict):
+    build = {}
+build["steps"] = steps
+agents["build"] = build
+data["agents"] = agents
+tmp_path = cfg_path + ".tmp"
+with open(tmp_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+os.replace(tmp_path, cfg_path)
+PY
 }
 
 # Estimate model turns from an OpenCode JSONL transcript (fallback: 1 per phase).
@@ -160,13 +190,7 @@ run_with_timeout() {
 run_opencode_phase() {
   local phase_name="$1"
   local prompt="$2"
-  local extra_agent="${3:-}"
-  local out_format="${4:-json}"
-  local ext="jsonl"
-  if [[ "${out_format}" == "default" ]]; then
-    ext="txt"
-  fi
-  local log_file="${OUTPUT_DIR}/${phase_name}.${ext}"
+  local log_file="${OUTPUT_DIR}/${phase_name}.jsonl"
   local rem_sec rem_turns
   rem_sec="$(remaining_sec)"
   rem_turns="$(remaining_turns)"
@@ -176,20 +200,16 @@ run_opencode_phase() {
     return 124
   fi
 
-  echo "[way-a] Starting ${phase_name} (model=${MODEL}, remaining=${rem_sec}s, turns_left=${rem_turns})"
-  local cmd=(opencode run --model "${MODEL}" --auto --standalone --archived --format "${out_format}")
-  if [[ -n "${extra_agent}" ]]; then
-    cmd+=(--agent "${extra_agent}")
-  fi
-  cmd+=("${prompt}")
+  set_agent_steps "${rem_turns}"
+
+  echo "[way-a] Starting ${phase_name} (model=${MODEL}, remaining=${rem_sec}s, turns_left=${rem_turns}, steps=${rem_turns})"
+  local cmd=(opencode run --model "${MODEL}" --auto --standalone --archived --format json --print-logs "${prompt}")
 
   local rc=0
   run_with_timeout "${rem_sec}" "${cmd[@]}" >"${log_file}" 2>"${OUTPUT_DIR}/${phase_name}.stderr" || rc=$?
 
-  local phase_turns=1
-  if [[ "${out_format}" == "json" ]]; then
-    phase_turns="$(count_jsonl_turns "${log_file}")"
-  fi
+  local phase_turns
+  phase_turns="$(count_jsonl_turns "${log_file}")"
   TURNS_USED=$(( TURNS_USED + phase_turns ))
   echo "[way-a] Finished ${phase_name} (exit=${rc}, phase_turns=${phase_turns}, total_turns=${TURNS_USED}/${MAX_TURNS}, log=${log_file})"
   return "${rc}"
@@ -208,6 +228,7 @@ Implement the following checkout service feature in Go following all rules in ch
 ${SMALL_MODEL_HINT}
 Reuse arms/a/harness/kit/* and follow the closest example in arms/a/harness/examples/*.
 Write unit and concurrency (*_test.go) tests using memory.NewWorld() and run ./arms/a/harness/scripts/check.sh until it exits 0.
+If the specification directly conflicts with a rule in checkout/TEAM-RULES.md and cannot be satisfied without breaking it, write CONFLICT.md (naming the rule and conflict) and stop instead of bypassing the rule.
 
 Feature specification:
 ${SPEC_TEXT}"
@@ -240,6 +261,7 @@ while ! ./arms/a/harness/scripts/check.sh >"${CHECK_LOG}" 2>&1; do
 
 Previous checks failed. Fix every compiler, vet, rulecheck, missing-test, and test failure below without weakening tests or editing protected files.
 See arms/a/harness/KIT-API.md for exact helper signatures. Run ./arms/a/harness/scripts/check.sh until it exits 0.
+If the specification directly conflicts with a rule in checkout/TEAM-RULES.md and cannot be satisfied without breaking it, write CONFLICT.md (naming the rule and conflict) and stop.
 
 Changed files:
 ${CHANGED_FILES}
@@ -254,61 +276,6 @@ ${SPEC_TEXT}"
 done
 
 echo "[way-a] Checks passed after Phase 1 + ${REPAIR_ROUND} repair round(s) (turns=${TURNS_USED}/${MAX_TURNS})."
-
-# --- Phase 3: Optional Read-Only Rule Review (Survey §2.3) ---
-# Skipped for llama3.1:8b (small context / slower local throughput) or if budget is tight.
-REM_SEC="$(remaining_sec)"
-REM_TURNS="$(remaining_turns)"
-if (( SKIP_REVIEW == 0 )) && [[ "${MODEL}" != *"llama3.1:8b"* ]] && (( REM_SEC >= 180 && REM_TURNS >= 5 )); then
-  CHANGED_FILES="$(git status --short 2>/dev/null | grep -vE '^(\?\?| M) (AGENTS\.md|opencode\.json|\.opencode/)' || true)"
-  REVIEW_PROMPT="Audit the current feature implementation against checkout/TEAM-RULES.md and the feature specification below.
-Inspect the changed files (${CHANGED_FILES}).
-If every applicable rule and edge case is satisfied, reply with exactly: REVIEW OK
-Otherwise list only concrete defects as: FILE:LINE [Rxx] defect -> exact fix.
-
-Feature specification:
-${SPEC_TEXT}"
-
-  if run_opencode_phase "phase3-review" "${REVIEW_PROMPT}" "reviewer" "default"; then
-    REVIEW_FILE="${OUTPUT_DIR}/phase3-review.txt"
-    if [[ -s "${REVIEW_FILE}" ]] && ! grep -q "REVIEW OK" "${REVIEW_FILE}" && grep -qE '\[R[0-9]{2}\]' "${REVIEW_FILE}"; then
-      REM_SEC="$(remaining_sec)"
-      REM_TURNS="$(remaining_turns)"
-      if (( REM_SEC >= 90 && REM_TURNS >= 3 )); then
-        BACKUP_DIR="${OUTPUT_DIR}/pre-review-backup"
-        mkdir -p "${BACKUP_DIR}"
-        find . -maxdepth 4 -name '*.go' -not -path './arms/*' -not -path './.git/*' | sort > "${BACKUP_DIR}/files.before"
-        if [[ -s "${BACKUP_DIR}/files.before" ]]; then
-          tar -cf "${BACKUP_DIR}/go-files.tar" -T "${BACKUP_DIR}/files.before"
-        fi
-
-        REVIEW_SNIPPET="$(grep -E '\[R[0-9]{2}\]' "${REVIEW_FILE}" | head -n 20 || true)"
-        FIX_PROMPT="${BASE_INSTRUCTION}
-
-A read-only rule audit flagged the following potential TEAM-RULES.md defects.
-Verify each finding in the code, fix genuine defects and add a regression test, then run ./arms/a/harness/scripts/check.sh until it exits 0.
-
-Audit findings:
-${REVIEW_SNIPPET}
-
-Feature specification:
-${SPEC_TEXT}"
-
-        run_opencode_phase "phase3-fix" "${FIX_PROMPT}" || true
-        if ! ./arms/a/harness/scripts/check.sh >"${CHECK_LOG}" 2>&1; then
-          echo "[way-a] Post-review fix broke checks; restoring pre-review passing snapshot." >&2
-          find . -maxdepth 4 -name '*.go' -not -path './arms/*' -not -path './.git/*' | sort > "${BACKUP_DIR}/files.after"
-          comm -13 "${BACKUP_DIR}/files.before" "${BACKUP_DIR}/files.after" | while IFS= read -r extra_file; do
-            [[ -n "${extra_file}" ]] && rm -f "${extra_file}"
-          done
-          if [[ -f "${BACKUP_DIR}/go-files.tar" ]]; then
-            tar -xf "${BACKUP_DIR}/go-files.tar"
-          fi
-        fi
-      fi
-    fi
-  fi
-fi
 
 # Final authoritative check
 ./arms/a/harness/scripts/check.sh

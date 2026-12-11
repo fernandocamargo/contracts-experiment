@@ -144,8 +144,7 @@ START=$(date +%s); STATUS=0
 case "$AGENT" in
   opencode)
     if [ "$ARM" = a ]; then
-      # No LLM reviewer in either loop (#1401): way A's own option turns its reviewer off until its designer removes it.
-      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" --skip-review > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120 # run-task.sh keeps its own budget; this only stops a hang
     elif [ "$ARM" = bp ]; then
       (cd "$WORK" && sandboxed ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!

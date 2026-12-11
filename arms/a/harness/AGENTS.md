@@ -8,6 +8,7 @@ Work with your tools now: read the files you need, write the code and tests, and
 2. Read the closest example in `arms/a/harness/examples/` (`capture`, `webhook`, `patterns`, or `ordersaga`).
 3. Write the feature code AND `*_test.go` `-race` tests (happy path, validation, 401/403, cross-tenant 404, concurrency/time/failure/recovery rules) using `checkout/platform` and `arms/a/harness/kit/*`.
 4. Run `./arms/a/harness/scripts/check.sh`. Fix every compiler, `go vet`, `rulecheck`, missing-test, and `-race` test failure. Repeat until exit 0.
+5. **Conflicting specification (escape hatch):** If the specification directly conflicts with a rule in `checkout/TEAM-RULES.md` and cannot be satisfied without violating that rule, do not hack around the rule — write `CONFLICT.md` citing the rule (`Rxx`), the conflicting requirement, and the minimum change needed, then stop.
 
 ## Reusable Libraries & Reference Examples
 

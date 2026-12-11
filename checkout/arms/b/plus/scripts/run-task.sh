@@ -208,7 +208,8 @@ run_opencode_phase() {
 
   set_steps "${extra_agent:-build}" "${rem_turns}"
   echo "[way-b+] Starting ${phase_name} (model=${MODEL}, remaining=${rem_sec}s, turns_left=${rem_turns})"
-  local cmd=(opencode run --model "${MODEL}" --auto --standalone --archived --format "${out_format}")
+  # --print-logs puts OpenCode's server log (plugin loading included) in the phase's stderr file (#1407).
+  local cmd=(opencode run --model "${MODEL}" --auto --standalone --archived --print-logs --format "${out_format}")
   if [[ -n "${extra_agent}" ]]; then
     cmd+=(--agent "${extra_agent}")
   fi
