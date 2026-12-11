@@ -424,6 +424,17 @@ func (script *Script) Count(operation string, key string) int {
 // Provider is a scripted payment provider.
 type Provider struct{ Script }
 
+func (provider *Provider) Authorize(ctx context.Context, paymentID string, amount platform.Money) (platform.Receipt, error) {
+	if err := provider.next(ctx, "authorize", paymentID); err != nil {
+		return platform.Receipt{}, err
+	}
+	return platform.Receipt{ID: fmt.Sprintf("auth-%s-%d", paymentID, provider.Count("authorize", paymentID)), Status: "authorized"}, nil
+}
+
+func (provider *Provider) Void(ctx context.Context, authorizationID string) error {
+	return provider.next(ctx, "void", authorizationID)
+}
+
 func (provider *Provider) Capture(ctx context.Context, paymentID string, amount platform.Money) (platform.Receipt, error) {
 	if err := provider.next(ctx, "capture", paymentID); err != nil {
 		return platform.Receipt{}, err
@@ -446,6 +457,10 @@ func (carrier *Carrier) Label(ctx context.Context, shipmentID string, address pl
 		return platform.Label{}, err
 	}
 	return platform.Label{ID: "lbl-" + shipmentID, Carrier: "fastship", URL: "https://labels.example/" + shipmentID}, nil
+}
+
+func (carrier *Carrier) Cancel(ctx context.Context, labelID string) error {
+	return carrier.next(ctx, "cancel", labelID)
 }
 
 func (carrier *Carrier) Track(ctx context.Context, shipmentID string) (string, error) {
@@ -493,6 +508,20 @@ func (fraud *Fraud) Score(ctx context.Context, orderID string, amount platform.M
 	return 10, nil
 }
 
+// Inventory is a scripted stock service.
+type Inventory struct{ Script }
+
+func (inventory *Inventory) Reserve(ctx context.Context, orderID string, sku string, quantity int) (platform.Reservation, error) {
+	if err := inventory.next(ctx, "reserve", orderID); err != nil {
+		return platform.Reservation{}, err
+	}
+	return platform.Reservation{ID: fmt.Sprintf("res-%s-%s", orderID, sku), SKU: sku, Quantity: quantity}, nil
+}
+
+func (inventory *Inventory) Release(ctx context.Context, reservationID string) error {
+	return inventory.next(ctx, "release", reservationID)
+}
+
 // ---- Everything at once ------------------------------------------------------------------------------------------
 
 // World is a full set of in-memory dependencies, for development and for the tests.
@@ -504,6 +533,7 @@ type World struct {
 	Carrier   *Carrier
 	Catalogue *Catalogue
 	Fraud     *Fraud
+	Inventory *Inventory
 	Logger    *Logger
 	Tokens    Tokens
 }
@@ -514,7 +544,7 @@ func NewWorld() *World {
 	queue := &Queue{}
 	world := &World{
 		Clock: clock, Queue: queue, Store: NewStore(queue),
-		Provider: &Provider{Script{Clock: clock}}, Carrier: &Carrier{Script{Clock: clock}}, Fraud: &Fraud{Script{Clock: clock}},
+		Provider: &Provider{Script{Clock: clock}}, Carrier: &Carrier{Script{Clock: clock}}, Fraud: &Fraud{Script{Clock: clock}}, Inventory: &Inventory{Script{Clock: clock}},
 		Catalogue: &Catalogue{Prices: Script{Clock: clock}, Suggested: Script{Clock: clock}, Taxes: Script{Clock: clock}},
 		Logger:    &Logger{},
 		Tokens: Tokens{
@@ -534,6 +564,6 @@ func NewWorld() *World {
 func (world *World) Dependencies() platform.Dependencies {
 	return platform.Dependencies{
 		Tokens: world.Tokens, Clock: world.Clock, Store: world.Store, Queue: world.Queue,
-		Provider: world.Provider, Carrier: world.Carrier, Catalogue: world.Catalogue, Fraud: world.Fraud, Logger: world.Logger,
+		Provider: world.Provider, Carrier: world.Carrier, Catalogue: world.Catalogue, Fraud: world.Fraud, Inventory: world.Inventory, Logger: world.Logger,
 	}
 }

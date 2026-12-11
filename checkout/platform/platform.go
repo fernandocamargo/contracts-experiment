@@ -121,7 +121,9 @@ func (view scoped) Put(table string, key string, value any, expected int64) (int
 	return view.tx.Put(table, view.key(key), value, expected)
 }
 
-func (view scoped) Delete(table string, key string) error { return view.tx.Delete(table, view.key(key)) }
+func (view scoped) Delete(table string, key string) error {
+	return view.tx.Delete(table, view.key(key))
+}
 
 func (view scoped) Lock(table string, key string) error { return view.tx.Lock(table, view.key(key)) }
 
@@ -172,8 +174,10 @@ type Receipt struct {
 	Status string `json:"status"`
 }
 
-// Provider is the payment provider.
+// Provider is the payment provider. Authorize holds the money; Capture takes it; Void releases an authorisation.
 type Provider interface {
+	Authorize(ctx context.Context, paymentID string, amount Money) (Receipt, error)
+	Void(ctx context.Context, authorizationID string) error
 	Capture(ctx context.Context, paymentID string, amount Money) (Receipt, error)
 	Refund(ctx context.Context, paymentID string, amount Money) (Receipt, error)
 }
@@ -188,7 +192,21 @@ type Label struct {
 // Carrier is the shipping carrier.
 type Carrier interface {
 	Label(ctx context.Context, shipmentID string, address Address) (Label, error)
+	Cancel(ctx context.Context, labelID string) error
 	Track(ctx context.Context, shipmentID string) (string, error)
+}
+
+// Reservation is stock that the inventory service holds for an order.
+type Reservation struct {
+	ID       string `json:"id"`
+	SKU      string `json:"sku"`
+	Quantity int    `json:"quantity"`
+}
+
+// Inventory is the stock service of the warehouses (another team's service).
+type Inventory interface {
+	Reserve(ctx context.Context, orderID string, sku string, quantity int) (Reservation, error)
+	Release(ctx context.Context, reservationID string) error
 }
 
 // Address is a postal address.
@@ -260,6 +278,7 @@ type Dependencies struct {
 	Carrier   Carrier
 	Catalogue Catalogue
 	Fraud     Fraud
+	Inventory Inventory
 	Logger    Logger
 }
 
@@ -269,4 +288,7 @@ type Service struct {
 	Consumers map[string]Handler
 	// Stop ends background work and waits for it. It may be nil.
 	Stop func()
+	// Recover runs once when the service starts on a store that may hold unfinished work (for example a saga
+	// stopped by a crash). It finishes or compensates that work. It may be nil.
+	Recover func(ctx context.Context) error
 }

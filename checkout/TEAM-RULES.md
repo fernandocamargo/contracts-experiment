@@ -47,3 +47,12 @@ The platform (`checkout/platform`) gives the primitives. It does not apply the r
 21. Every request and every message has a trace id: from the `X-Trace-Id` header when present, else a new one. It goes to every call, every message and every log line.
 22. Each request and each message gives one log line through the shared `Logger`, with the outcome. Never `fmt.Print`, `log` or `slog`.
 23. Time comes from `Clock` only. Never `time.Now`.
+
+## 8. Work across services (sagas)
+
+24. A change across services (reserve stock, authorise the payment, create the shipment) is a saga. Every step that succeeded has an undo step. When a later step fails, the undo steps run in reverse order, and each undo runs once.
+25. Steps that do not depend on each other run in parallel.
+26. The whole saga has one deadline. Each call gets the time that is left, not a new timeout.
+27. The saga's state is stored after each step. After a crash, the service finishes or undoes every saga that it did not complete, when it starts again.
+28. Every step and every undo can run again without a second effect (for example, no second charge).
+
