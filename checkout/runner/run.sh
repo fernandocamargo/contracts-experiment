@@ -41,6 +41,12 @@ config = json.load(open(path)) if arm == 'a' else {
 if arm == 'b':
     config["permission"]["bash"] = {"*": "allow", "git push*": "deny", "curl *": "deny", "wget *": "deny"}
 config["provider"] = shared["provider"]
+# The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
+config["provider"]["ollama"]["models"].update({
+    "qwen3-coder:30b-64k": {"name": "Qwen3-Coder 30B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
+    "gpt-oss:20b-64k": {"name": "gpt-oss 20B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
+    "llama3.1:8b-32k": {"name": "Llama 3.1 8B, 32K", "tool_call": True, "limit": {"context": 32768, "output": 4096}},
+})
 config["experimental"] = {"full_codemode": False, "codemode_vm": False, "codemode_repl": False, "codemode_agents": False}
 json.dump(config, open(path, "w"), indent=2)
 PY
