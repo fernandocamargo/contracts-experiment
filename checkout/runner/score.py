@@ -53,7 +53,7 @@ for path in glob.glob(os.path.join(run, 'agent', '*')) + [os.path.join(run, 'age
     if invalid: break
 summary = {
     'arm': arm, 'model': model, 'task': task, 'invalid': invalid, 'agent_exit': int(status), 'builds': build == '0',
-    'hidden_pass': len(expected) - len(failed), 'hidden_total': len(expected), 'all_pass': not failed and build == '0',
+    'hidden_pass': len(expected) - len(failed), 'hidden_total': len(expected), 'all_pass': not failed and build == '0' and not outside,
     'failed_checks': failed, 'rule_findings': len(findings), 'outside_changes': outside,
     'request_run': request_run, 'requested_contract': os.path.exists(os.path.join(run, 'REQUEST.md')),
     'lines_added': added, 'lines_removed': removed, 'seconds': int(seconds), 'tokens': dict(tokens),

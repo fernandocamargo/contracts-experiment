@@ -39,7 +39,12 @@ config = json.load(open(path)) if arm == 'a' else {
         "**/zz_generated.go": "deny", "**/feature.json": "deny", "opencode.json": "deny"} for kind in ("edit", "write")},
 }
 if arm in ('b', 'bp'):
-    config["permission"]["bash"] = {"*": "allow", "git push*": "deny", "curl *": "deny", "wget *": "deny"}
+    # The same kind of guard as way A's: no shell writes to the platform, the rules, or way B's own machinery.
+    config["permission"]["bash"] = {"*": "allow", "git push*": "deny", "curl *": "deny", "wget *": "deny", "rm -rf /*": "deny",
+        "*>*checkout/platform*": "deny", "*>*checkout/TEAM-RULES.md*": "deny", "*>*checkout/arms/b/factory*": "deny",
+        "*>*checkout/arms/b/cmd*": "deny", "*>*checkout/arms/b/plus*": "deny", "*>*zz_generated.go*": "deny", "*>*feature.json*": "deny",
+        "*sed -i*checkout/platform*": "deny", "*sed -i*checkout/arms/b/factory*": "deny", "*sed -i*checkout/arms/b/cmd*": "deny",
+        "*sed -i*checkout/arms/b/plus*": "deny", "*sed -i*zz_generated.go*": "deny", "*sed -i*feature.json*": "deny"}
 if arm == 'bp':
     # Way B+ loads its AGENTS.md as way A does, and its own harness is protected too.
     config["instructions"] = ["AGENTS.md"]
@@ -65,7 +70,9 @@ if [ "$ARM" = a ]; then
   OWNED=("arms/a/features/$NAME")
   ALLOWED='^(arms/a/features/'"$NAME"'/|\.opencode/|AGENTS\.md$|opencode\.json$)'
 else
-  tar cf - --exclude DESIGN.md --exclude GUIDE.md go.mod checkout/platform checkout/TEAM-RULES.md checkout/arms/b | (cd "$WORK" && tar xf -)
+  # Bare way B gets no part of way B+'s harness; way B+ gets it.
+  EXCLUDE=(--exclude DESIGN.md --exclude GUIDE.md); [ "$ARM" = b ] && EXCLUDE+=(--exclude checkout/arms/b/plus)
+  tar cf - "${EXCLUDE[@]}" go.mod checkout/platform checkout/TEAM-RULES.md checkout/arms/b | (cd "$WORK" && tar xf -)
   "$TASKS" write-b "$TASK" "$WORK/checkout/arms/b/features" || exit 1
   (cd "$WORK/checkout/arms/b" && go run ./cmd/generate > "$RUN/setup.txt" 2>&1) || { echo "way B's build failed before the run"; exit 1; }
   printf '{}' > "$WORK/opencode.json"; opencode_settings "$WORK/opencode.json" "$ARM"

@@ -115,27 +115,37 @@ PY
   fi
 }
 
-# Select the single closest reference example for small-model fast start.
+# Select the single closest reference example for small-model fast start. Way B+ picks it from the feature's own
+# feature.json (its kind, its work, its flags): what the framework knows, never the task's wording.
 pick_closest_example() {
-  local lower
-  lower="$(printf '%s' "${SPEC_TEXT}" | tr '[:upper:]' '[:lower:]')"
-  if grep -qE '(saga|compensat|undo|orchestrat|crash|recover|reserve.*author|place.*order|workflow)' <<<"${lower}"; then
-    echo "checkout/arms/b/features/place-order/contracts.go .opencode/skills/sagas/SKILL.md"
-  elif grep -qE '(view|timeline|history|thread|progress)' <<<"${lower}" && grep -qE 'sequence' <<<"${lower}"; then
-    echo "checkout/arms/b/features/customer-orders/contracts.go .opencode/skills/projections/SKILL.md"
-  elif grep -qE '(webhook|consumer|consumes|queue|dead.?letter|dlq)' <<<"${lower}"; then
-    echo "checkout/arms/b/features/payment-events/contracts.go .opencode/skills/consumers/SKILL.md"
-  elif grep -qE '(if-match|optimistic)' <<<"${lower}"; then
-    echo "checkout/arms/b/features/change-address/contracts.go .opencode/skills/http-features/SKILL.md"
-  elif grep -qE '(seat|claim|capacity|lock the row)' <<<"${lower}"; then
-    echo "checkout/arms/b/features/hold-seats/contracts.go .opencode/skills/http-features/SKILL.md"
-  elif grep -qE '(import|backpressure|buffer|rate.?limit|retry-after)' <<<"${lower}"; then
-    echo "checkout/arms/b/features/import-catalogue/contracts.go .opencode/skills/http-features/SKILL.md"
-  elif grep -qE '(degrad|optional|recommend)' <<<"${lower}"; then
-    echo "checkout/arms/b/features/show-product/contracts.go .opencode/skills/http-features/SKILL.md"
-  else
-    echo "checkout/arms/b/features/capture-payment/contracts.go .opencode/skills/http-features/SKILL.md"
+  local folder spec examples=checkout/arms/b/features skills=.opencode/skills
+  folder="$(grep -oE 'checkout/arms/b/features/[a-z0-9-]+/' <<<"${SPEC_TEXT}" | head -n 1)"
+  spec="${folder}feature.json"
+  if [[ -z "${folder}" || ! -f "${spec}" ]]; then
+    echo "${examples}/capture-payment/contracts.go ${skills}/missing-contract/SKILL.md"
+    return
   fi
+  local kind work optional
+  kind="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("kind","http"))' "${spec}")"
+  work="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("work","steps"))' "${spec}")"
+  optional="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("optional",False))' "${spec}")"
+  case "${kind}" in
+    saga) echo "${examples}/place-order/contracts.go ${skills}/sagas/SKILL.md" ;;
+    consumer) echo "${examples}/payment-events/contracts.go ${skills}/consumers/SKILL.md" ;;
+    projection) echo "${examples}/customer-orders/contracts.go ${skills}/projections/SKILL.md" ;;
+    *)
+      case "${work}" in
+        apply) echo "${examples}/change-address/contracts.go ${skills}/http-features/SKILL.md" ;;
+        claim) echo "${examples}/hold-seats/contracts.go ${skills}/http-features/SKILL.md" ;;
+        process) echo "${examples}/import-catalogue/contracts.go ${skills}/http-features/SKILL.md" ;;
+        *)
+          if [[ "${optional}" == "True" ]]; then
+            echo "${examples}/show-product/contracts.go ${skills}/http-features/SKILL.md"
+          else
+            echo "${examples}/capture-payment/contracts.go ${skills}/http-features/SKILL.md"
+          fi ;;
+      esac ;;
+  esac
 }
 
 # Portable timeout wrapper (works on macOS without GNU coreutils).
