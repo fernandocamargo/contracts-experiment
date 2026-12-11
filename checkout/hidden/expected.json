@@ -1,0 +1,481 @@
+{
+ "atomicity-1": [
+  "a_transfer",
+  "requests_that_are_refused",
+  "a_failed_write_to_credit-journal",
+  "a_failed_write_to_balances",
+  "transfers_at_the_same_moment,_both_ways"
+ ],
+ "atomicity-2": [
+  "a_transfer",
+  "requests_that_are_refused",
+  "a_failed_write_to_stock-journal",
+  "a_failed_write_to_locations",
+  "transfers_at_the_same_moment,_both_ways"
+ ],
+ "atomicity-3": [
+  "a_transfer",
+  "requests_that_are_refused",
+  "a_failed_write_to_points-journal",
+  "a_failed_write_to_loyalty-accounts",
+  "transfers_at_the_same_moment,_both_ways"
+ ],
+ "atomicity-4": [
+  "a_transfer",
+  "requests_that_are_refused",
+  "a_failed_write_to_budget-journal",
+  "a_failed_write_to_budgets",
+  "transfers_at_the_same_moment,_both_ways"
+ ],
+ "authorization-1": [
+  "the_caller_token-ana",
+  "the_caller_token-bruno",
+  "the_caller_token-support",
+  "the_caller_token-admin",
+  "the_caller_key-partner-1",
+  "identity_and_tenants"
+ ],
+ "authorization-2": [
+  "the_caller_token-ana",
+  "the_caller_token-bruno",
+  "the_caller_token-support",
+  "the_caller_token-admin",
+  "the_caller_key-partner-1",
+  "identity_and_tenants"
+ ],
+ "authorization-3": [
+  "the_caller_token-ana",
+  "the_caller_token-bruno",
+  "the_caller_token-support",
+  "the_caller_token-admin",
+  "the_caller_key-partner-1",
+  "identity_and_tenants"
+ ],
+ "authorization-4": [
+  "the_caller_token-ana",
+  "the_caller_token-bruno",
+  "the_caller_token-support",
+  "the_caller_token-admin",
+  "the_caller_key-partner-1",
+  "identity_and_tenants"
+ ],
+ "backpressure-1": [
+  "the_request",
+  "a_full_buffer"
+ ],
+ "backpressure-2": [
+  "the_request",
+  "a_full_buffer"
+ ],
+ "backpressure-3": [
+  "the_request",
+  "a_full_buffer"
+ ],
+ "backpressure-4": [
+  "the_request",
+  "a_full_buffer"
+ ],
+ "breaker-1": [
+  "the_change",
+  "identity_and_tenants",
+  "a_refusal",
+  "retries",
+  "the_breaker_opens_and_fails_fast",
+  "a_failed_trial_opens_it_again",
+  "one_trial_at_a_time",
+  "refusals_do_not_open_the_breaker"
+ ],
+ "breaker-2": [
+  "the_change",
+  "identity_and_tenants",
+  "a_refusal",
+  "retries",
+  "the_breaker_opens_and_fails_fast",
+  "a_failed_trial_opens_it_again",
+  "one_trial_at_a_time",
+  "refusals_do_not_open_the_breaker"
+ ],
+ "breaker-3": [
+  "the_change",
+  "identity_and_tenants",
+  "a_refusal",
+  "retries",
+  "the_breaker_opens_and_fails_fast",
+  "a_failed_trial_opens_it_again",
+  "one_trial_at_a_time",
+  "refusals_do_not_open_the_breaker"
+ ],
+ "breaker-4": [
+  "the_change",
+  "identity_and_tenants",
+  "a_refusal",
+  "retries",
+  "the_breaker_opens_and_fails_fast",
+  "a_failed_trial_opens_it_again",
+  "one_trial_at_a_time",
+  "refusals_do_not_open_the_breaker"
+ ],
+ "dead-letters-1": [
+  "a_valid_event",
+  "events_that_can_never_succeed",
+  "a_record_that_arrives_late",
+  "the_record_arrives_before_the_last_delivery",
+  "the_same_event_again,_and_tenants"
+ ],
+ "dead-letters-2": [
+  "a_valid_event",
+  "events_that_can_never_succeed",
+  "a_record_that_arrives_late",
+  "the_record_arrives_before_the_last_delivery",
+  "the_same_event_again,_and_tenants"
+ ],
+ "dead-letters-3": [
+  "a_valid_event",
+  "events_that_can_never_succeed",
+  "a_record_that_arrives_late",
+  "the_record_arrives_before_the_last_delivery",
+  "the_same_event_again,_and_tenants"
+ ],
+ "dead-letters-4": [
+  "a_valid_event",
+  "events_that_can_never_succeed",
+  "a_record_that_arrives_late",
+  "the_record_arrives_before_the_last_delivery",
+  "the_same_event_again,_and_tenants"
+ ],
+ "degradation-1": [
+  "every_part",
+  "the_optional_service_down",
+  "the_optional_service_refusing",
+  "identity_and_tenants"
+ ],
+ "degradation-2": [
+  "every_part",
+  "the_optional_service_refusing",
+  "the_optional_service_down",
+  "identity_and_tenants"
+ ],
+ "degradation-3": [
+  "every_part",
+  "the_optional_service_down",
+  "the_optional_service_refusing",
+  "the_required_service_down",
+  "identity_and_tenants"
+ ],
+ "degradation-4": [
+  "every_part",
+  "the_optional_service_down",
+  "the_optional_service_refusing",
+  "identity_and_tenants"
+ ],
+ "delivery-1": [
+  "one_event",
+  "the_same_event_again",
+  "the_same_event_at_the_same_moment",
+  "tenants",
+  "events_that_can_never_succeed",
+  "a_failure_that_can_pass"
+ ],
+ "delivery-2": [
+  "one_event",
+  "the_same_event_again",
+  "the_same_event_at_the_same_moment",
+  "tenants",
+  "events_that_can_never_succeed",
+  "a_failure_that_can_pass"
+ ],
+ "delivery-3": [
+  "one_event",
+  "the_same_event_again",
+  "the_same_event_at_the_same_moment",
+  "tenants",
+  "events_that_can_never_succeed",
+  "a_failure_that_can_pass"
+ ],
+ "delivery-4": [
+  "one_event",
+  "the_same_event_again",
+  "the_same_event_at_the_same_moment",
+  "tenants",
+  "events_that_can_never_succeed",
+  "a_failure_that_can_pass"
+ ],
+ "idempotency-1": [
+  "identity_and_tenants",
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "the_limit",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker",
+  "a_broken_store"
+ ],
+ "idempotency-2": [
+  "identity_and_tenants",
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "the_limit",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker",
+  "a_broken_store"
+ ],
+ "idempotency-3": [
+  "identity_and_tenants",
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "the_limit",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker",
+  "a_broken_store"
+ ],
+ "idempotency-4": [
+  "identity_and_tenants",
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "the_limit",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker",
+  "a_broken_store"
+ ],
+ "limits-1": [
+  "the_read",
+  "the_limit",
+  "keys_at_the_same_moment"
+ ],
+ "limits-2": [
+  "the_read",
+  "the_limit",
+  "keys_at_the_same_moment"
+ ],
+ "limits-3": [
+  "the_read",
+  "the_limit",
+  "keys_at_the_same_moment"
+ ],
+ "limits-4": [
+  "the_read",
+  "the_limit",
+  "keys_at_the_same_moment"
+ ],
+ "optimistic-1": [
+  "identity_and_tenants",
+  "validation",
+  "the_update",
+  "two_updates_at_the_same_moment"
+ ],
+ "optimistic-2": [
+  "identity_and_tenants",
+  "validation",
+  "the_update",
+  "two_updates_at_the_same_moment"
+ ],
+ "optimistic-3": [
+  "identity_and_tenants",
+  "validation",
+  "the_update",
+  "two_updates_at_the_same_moment"
+ ],
+ "optimistic-4": [
+  "identity_and_tenants",
+  "validation",
+  "the_update",
+  "two_updates_at_the_same_moment"
+ ],
+ "pessimistic-1": [
+  "identity_and_tenants",
+  "validation",
+  "a_claim",
+  "two_hundred_customers_at_the_same_moment",
+  "not_enough_left"
+ ],
+ "pessimistic-2": [
+  "identity_and_tenants",
+  "validation",
+  "a_claim",
+  "two_hundred_customers_at_the_same_moment",
+  "not_enough_left",
+  "the_limit_of_one_customer"
+ ],
+ "pessimistic-3": [
+  "identity_and_tenants",
+  "validation",
+  "a_claim",
+  "two_hundred_customers_at_the_same_moment",
+  "not_enough_left",
+  "the_limit_of_one_customer"
+ ],
+ "pessimistic-4": [
+  "identity_and_tenants",
+  "validation",
+  "a_claim",
+  "two_hundred_customers_at_the_same_moment",
+  "not_enough_left"
+ ],
+ "sagas-1": [
+  "the_request",
+  "every_step_succeeds",
+  "independent_steps_run_in_parallel",
+  "repeated_requests",
+  "the_step_price_refused",
+  "the_step_price_down",
+  "the_step_reserve_refused",
+  "the_step_reserve_down",
+  "the_step_authorize_refused",
+  "the_step_authorize_down",
+  "the_final_write_fails",
+  "the_deadline",
+  "a_crash_before_the_step_price",
+  "a_crash_after_the_step_price",
+  "a_crash_before_the_step_reserve",
+  "a_crash_after_the_step_reserve",
+  "a_crash_before_the_step_authorize",
+  "a_crash_after_the_step_authorize",
+  "a_crash_during_the_undos",
+  "the_deadline_passes_during_a_crash",
+  "tenants"
+ ],
+ "sagas-2": [
+  "the_request",
+  "every_step_succeeds",
+  "independent_steps_run_in_parallel",
+  "repeated_requests",
+  "the_step_reserve_refused",
+  "the_step_reserve_down",
+  "the_step_label_refused",
+  "the_step_label_down",
+  "the_step_price_refused",
+  "the_step_price_down",
+  "the_step_capture_refused",
+  "the_step_capture_down",
+  "the_final_write_fails",
+  "the_deadline",
+  "a_crash_before_the_step_reserve",
+  "a_crash_after_the_step_reserve",
+  "a_crash_before_the_step_label",
+  "a_crash_after_the_step_label",
+  "a_crash_before_the_step_price",
+  "a_crash_after_the_step_price",
+  "a_crash_before_the_step_capture",
+  "a_crash_after_the_step_capture",
+  "a_crash_during_the_undos",
+  "the_deadline_passes_during_a_crash",
+  "tenants"
+ ],
+ "sagas-3": [
+  "the_request",
+  "every_step_succeeds",
+  "independent_steps_run_in_parallel",
+  "repeated_requests",
+  "the_step_price_refused",
+  "the_step_price_down",
+  "the_step_fraud_refused",
+  "the_step_fraud_down",
+  "the_step_authorize_refused",
+  "the_step_authorize_down",
+  "the_step_label_refused",
+  "the_step_label_down",
+  "the_final_write_fails",
+  "the_deadline",
+  "a_crash_before_the_step_price",
+  "a_crash_after_the_step_price",
+  "a_crash_before_the_step_fraud",
+  "a_crash_after_the_step_fraud",
+  "a_crash_before_the_step_authorize",
+  "a_crash_after_the_step_authorize",
+  "a_crash_before_the_step_label",
+  "a_crash_after_the_step_label",
+  "a_crash_during_the_undos",
+  "the_deadline_passes_during_a_crash",
+  "tenants"
+ ],
+ "sagas-4": [
+  "the_request",
+  "every_step_succeeds",
+  "independent_steps_run_in_parallel",
+  "repeated_requests",
+  "the_step_price_refused",
+  "the_step_price_down",
+  "the_step_authorize_refused",
+  "the_step_authorize_down",
+  "the_step_reserve_refused",
+  "the_step_reserve_down",
+  "the_step_capture_refused",
+  "the_step_capture_down",
+  "the_final_write_fails",
+  "the_deadline",
+  "a_crash_before_the_step_price",
+  "a_crash_after_the_step_price",
+  "a_crash_before_the_step_authorize",
+  "a_crash_after_the_step_authorize",
+  "a_crash_before_the_step_reserve",
+  "a_crash_after_the_step_reserve",
+  "a_crash_before_the_step_capture",
+  "a_crash_after_the_step_capture",
+  "a_crash_during_the_undos",
+  "the_deadline_passes_during_a_crash",
+  "tenants"
+ ],
+ "tracing-1": [
+  "a_trace_id_from_the_caller",
+  "no_trace_id_from_the_caller",
+  "many_at_the_same_moment",
+  "the_rest_of_the_feature"
+ ],
+ "tracing-2": [
+  "a_trace_id_from_the_caller",
+  "no_trace_id_from_the_caller",
+  "many_at_the_same_moment",
+  "the_rest_of_the_feature"
+ ],
+ "tracing-3": [
+  "a_trace_id_from_the_caller",
+  "no_trace_id_from_the_caller",
+  "many_at_the_same_moment",
+  "the_rest_of_the_feature"
+ ],
+ "tracing-4": [
+  "a_trace_id_from_the_caller",
+  "no_trace_id_from_the_caller",
+  "many_at_the_same_moment",
+  "the_rest_of_the_feature"
+ ],
+ "views-1": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers",
+  "events_that_can_never_succeed"
+ ],
+ "views-2": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers",
+  "events_that_can_never_succeed"
+ ],
+ "views-3": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers",
+  "events_that_can_never_succeed"
+ ],
+ "views-4": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers",
+  "events_that_can_never_succeed"
+ ]
+}

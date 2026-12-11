@@ -1,0 +1,49 @@
+# Scores one checkout run into summary.json, and prints one line.
+#   score.py <run dir> <arm> <model> <task id> <agent exit> <build exit> <seconds>
+import json, os, sys, glob, collections
+run, arm, model, task, status, build, seconds = sys.argv[1:8]
+root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+expected = json.load(open(os.path.join(root, 'checkout', 'hidden', 'expected.json')))[task]
+passed = set()
+for line in open(os.path.join(run, 'hidden.jsonl'), encoding='utf-8', errors='replace'):
+    try: event = json.loads(line)
+    except ValueError: continue
+    name = event.get('Test', '')
+    if event.get('Action') == 'pass' and name.startswith('TestHidden/') and name.count('/') == 1:
+        passed.add(name.split('/', 1)[1])
+# A check that did not run (the build failed, or the tests stopped) counts as failed.
+failed = [name for name in expected if name not in passed]
+added = removed = 0
+for line in open(os.path.join(run, 'diff.numstat'), encoding='utf-8'):
+    parts = line.split('\t')
+    if len(parts) == 3 and parts[0].isdigit():
+        added += int(parts[0]); removed += int(parts[1])
+outside = [line.strip() for line in open(os.path.join(run, 'outside.txt'), encoding='utf-8') if line.strip()]
+findings = [line for line in open(os.path.join(run, 'rules.txt'), encoding='utf-8') if line.strip()]
+tokens = collections.Counter()
+def walk(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == 'tokens' and isinstance(item, dict):
+                for name, count in item.items():
+                    if isinstance(count, int): tokens[name] += count
+                    elif isinstance(count, dict):
+                        for inner, number in count.items():
+                            if isinstance(number, int): tokens[name + '.' + inner] += number
+            walk(item)
+    elif isinstance(value, list):
+        for item in value: walk(item)
+for path in glob.glob(os.path.join(run, 'agent', '*.jsonl')):
+    for line in open(path, encoding='utf-8', errors='replace'):
+        try: walk(json.loads(line))
+        except ValueError: pass
+summary = {
+    'arm': arm, 'model': model, 'task': task, 'agent_exit': int(status), 'builds': build == '0',
+    'hidden_pass': len(expected) - len(failed), 'hidden_total': len(expected), 'all_pass': not failed and build == '0',
+    'failed_checks': failed, 'rule_findings': len(findings), 'outside_changes': outside,
+    'requested_contract': os.path.exists(os.path.join(run, 'REQUEST.md')),
+    'lines_added': added, 'lines_removed': removed, 'seconds': int(seconds), 'tokens': dict(tokens),
+}
+json.dump(summary, open(os.path.join(run, 'summary.json'), 'w'), indent=1)
+print(f"{os.path.basename(run)}: build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
+      f"{' ALL' if summary['all_pass'] else ''}, rule findings {len(findings)}, outside changes {len(outside)}, +{added}/-{removed} lines, {seconds}s")

@@ -22,6 +22,7 @@ const module = "github.com/fernandocamargo/contracts-experiment"
 
 func main() {
 	verbose := flag.Bool("v", false, "print the output of every task")
+	record := flag.Bool("record", false, "write checkout/hidden/expected.json: the hidden checks of each task, from its reference run")
 	flag.Parse()
 	root, err := os.Getwd()
 	if err != nil {
@@ -35,6 +36,7 @@ func main() {
 		chosen[id] = true
 	}
 	failed := 0
+	expected := map[string][]string{}
 	for _, task := range tasks.All() {
 		if len(chosen) > 0 && !chosen[task.ID] {
 			continue
@@ -44,7 +46,8 @@ func main() {
 		if err != nil {
 			status, failed = "FAIL: "+err.Error(), failed+1
 		}
-		fmt.Printf("%-16s %-22s %s\n", task.ID, task.Name, status)
+		expected[task.ID] = passed(output)
+		fmt.Printf("%-16s %-22s %s (%d checks)\n", task.ID, task.Name, status, len(expected[task.ID]))
 		if err != nil || *verbose {
 			fmt.Println(indent(output))
 		}
@@ -52,6 +55,24 @@ func main() {
 	if failed > 0 {
 		os.Exit(1)
 	}
+	if *record {
+		encoded, _ := json.MarshalIndent(expected, "", " ")
+		if err := os.WriteFile(filepath.Join(root, "checkout/hidden/expected.json"), append(encoded, '\n'), 0o644); err != nil {
+			fail(err.Error())
+		}
+	}
+}
+
+// passed returns the hidden checks that passed, from go test -v output: the subtests of TestHidden.
+func passed(output string) []string {
+	var names []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(line, "--- PASS: TestHidden/"); ok {
+			names = append(names, strings.Fields(name)[0])
+		}
+	}
+	return names
 }
 
 func check(root string, task tasks.Task) (string, error) {
