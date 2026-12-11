@@ -21,7 +21,7 @@ The platform (`checkout/platform`) gives the primitives. It does not apply the r
 ## 3. Requests that repeat
 
 9. A request that charges money or creates a resource accepts an `Idempotency-Key`. The same key with the same body returns the first answer and has the effect once. The same key with a different body gets 422. Two requests with the same key at the same moment have the effect once.
-10. A queue consumer handles each message once, by its id, even when the queue delivers it again.
+10. A queue consumer handles each event once, by the id that the sender gives the event: also when the queue delivers the message again, and when the sender sends the event again in a new message.
 
 ## 4. Other services
 
