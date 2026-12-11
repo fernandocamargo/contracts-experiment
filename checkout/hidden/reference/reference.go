@@ -37,6 +37,10 @@ func B(task tasks.Task) (string, error) {
 		params = tasks.Decode[tasks.Update](task)
 	case "pessimistic":
 		params = tasks.Decode[tasks.Claim](task)
+	case "delivery":
+		params = tasks.Decode[tasks.Delivery](task)
+	case "dead-letters":
+		params = tasks.Decode[tasks.Letters](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -48,6 +52,8 @@ func B(task tasks.Task) (string, error) {
 func init() {
 	define("optimistic", optimistic)
 	define("pessimistic", pessimistic)
+	define("delivery", delivery)
+	define("dead-letters", letters)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -254,5 +260,97 @@ func Claim(ctx context.Context, env factory.Env, resource Resource, input Input)
 	claim := Taken{ID: env.NewID(), Customer: env.Caller.UserID, Quantity: input.Quantity}
 	resource.Claims = append(resource.Claims, claim)
 	return resource, Output{ClaimID: claim.ID, Quantity: claim.Quantity, Left: resource.Capacity - taken - input.Quantity}, nil
+}
+`
+
+const delivery = `package {{.Package}}
+
+import (
+	"context"
+	"errors"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Event struct {
+	EventID string ` + "`json:\"eventId\"`" + `
+	Key     string ` + "`json:\"{{.P.Key}}\"`" + `
+	Amount  int64  ` + "`json:\"{{.P.Amount}}\"`" + `
+}
+
+type row struct {
+	Key   string ` + "`json:\"{{.P.Key}}\"`" + `
+	Total int64  ` + "`json:\"{{.P.Total}}\"`" + `
+}
+
+func Identify(event Event) string { return event.EventID }
+
+func Handle(ctx context.Context, env factory.Env, event Event) error {
+	if event.Key == "" {
+		return platform.FieldError{Field: "{{.P.Key}}", Message: "is required"}
+	}
+	if event.Amount < 1 || event.Amount > {{.P.MaxAmount}} {
+		return platform.FieldError{Field: "{{.P.Amount}}", Message: "must be from 1 to {{.P.MaxAmount}}"}
+	}
+	var current row
+	version, err := env.Tx.Get("{{.P.Table}}", event.Key, &current)
+	if errors.Is(err, platform.ErrNotFound) {
+		current, version = row{Key: event.Key}, platform.Absent
+	} else if err != nil {
+		return err
+	}
+	current.Total += event.Amount
+	_, err = env.Tx.Put("{{.P.Table}}", event.Key, current, version)
+	return err
+}
+`
+
+const letters = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Event struct {
+	EventID string ` + "`json:\"eventId\"`" + `
+	Key     string ` + "`json:\"{{.P.Key}}\"`" + `
+{{- if .P.Choices}}
+	Value string ` + "`json:\"{{.P.Field}}\"`" + `
+{{- else}}
+	Value int64 ` + "`json:\"{{.P.Field}}\"`" + `
+{{- end}}
+}
+
+func Identify(event Event) string { return event.EventID }
+
+func Handle(ctx context.Context, env factory.Env, event Event) error {
+	if event.Key == "" {
+		return platform.FieldError{Field: "{{.P.Key}}", Message: "is required"}
+	}
+{{- if .P.Choices}}
+	valid := false
+	for _, choice := range []string{ {{- range .P.Choices}}"{{.}}", {{end -}} } {
+		valid = valid || event.Value == choice
+	}
+	if !valid {
+		return platform.FieldError{Field: "{{.P.Field}}", Message: "is not one of the choices"}
+	}
+{{- else}}
+	if event.Value < {{.P.Min}} || event.Value > {{.P.Max}} {
+		return platform.FieldError{Field: "{{.P.Field}}", Message: "is out of range"}
+	}
+{{- end}}
+	var record map[string]any
+	version, err := env.Tx.Get("{{.P.Table}}", event.Key, &record)
+	if err != nil {
+		return err // a record that does not exist yet is retried
+	}
+	record["{{.P.Field}}"] = event.Value
+	_, err = env.Tx.Put("{{.P.Table}}", event.Key, record, version)
+	return err
 }
 `
