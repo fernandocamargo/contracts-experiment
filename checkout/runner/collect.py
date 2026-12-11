@@ -99,6 +99,8 @@ def collect(run):
             events.append((moment, None, "hook", event))
     events.sort(key=lambda item: item[0])
     end = (events[-1][0] + 1) if events else 0
+    if events and summary.get("seconds"):
+        end = max(end, events[0][0] + int(summary["seconds"]) * 1000)  # the run's real end, not its last event
     tests = json.load(open(f"{run}/tests.json")) if os.path.exists(f"{run}/tests.json") else {}
     verdict = {key: summary.get(key) for key in ("builds", "hidden_pass", "hidden_total", "all_pass", "rule_findings",
                                                  "lines_added", "lines_removed", "seconds", "invalid")}
