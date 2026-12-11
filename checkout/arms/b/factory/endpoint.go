@@ -111,7 +111,7 @@ type Endpoint[I, R, O any] struct {
 	Apply     func(ctx context.Context, env Env, resource R, input I) (R, O, error)
 	Claim     func(ctx context.Context, env Env, resource R, input I) (R, O, error)
 	Process   func(ctx context.Context, env Env, input I) error
-	Optional  func(ctx context.Context, services Services, input I, output *O) error
+	Optional  func(ctx context.Context, services Services, resource R, input I, output *O) error
 }
 
 // ErrStale: the caller's version is not the current one (rule 7).
@@ -219,6 +219,7 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 		}
 	}
 	var output O
+	var loaded R
 	var version int64
 	work := func(raw platform.Tx) (int, any, error) {
 		env := Env{Tx: traced{raw, ctx}, Caller: identity, Services: services}
@@ -245,7 +246,7 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 			if err := endpoint.Authorize(identity, resource, input); err != nil {
 				return 0, nil, err
 			}
-			version = current
+			version, loaded = current, resource
 			switch {
 			case endpoint.Apply != nil:
 				if current != expected {
@@ -309,7 +310,7 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 		}
 	}
 	if endpoint.Optional != nil {
-		if err := endpoint.Optional(ctx, services, input, &output); err != nil {
+		if err := endpoint.Optional(ctx, services, loaded, input, &output); err != nil {
 			// The feature answers without the optional part, and says so (rule 15).
 			if body, err = degraded(output); err != nil {
 				return Fail(writer, err)

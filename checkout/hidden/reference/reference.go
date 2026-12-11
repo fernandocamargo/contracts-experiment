@@ -64,6 +64,10 @@ func render(name string, task tasks.Task, folder string) (string, error) {
 		params = tasks.Decode[tasks.Limit](task)
 	case "backpressure":
 		params = tasks.Decode[tasks.Backlog](task)
+	case "degradation":
+		params = tasks.Decode[tasks.Degrade](task)
+	case "breaker":
+		params = tasks.Decode[tasks.Breaker](task)
 	default:
 		return "", fmt.Errorf("no params for the family %s", task.Family)
 	}
@@ -81,6 +85,8 @@ func init() {
 	define("views/extra", viewsRead)
 	define("limits", limits)
 	define("backpressure", backpressure)
+	define("degradation", degradation)
+	define("breaker", breakerSolution)
 	define("idempotency", `package {{.Package}}
 
 import (
@@ -512,5 +518,138 @@ func Process(ctx context.Context, env factory.Env, input Input) error {
 		}
 	}
 	return nil
+}
+`
+
+const degradation = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID string ` + "`json:\"-\" path:\"id\"`" + `
+}
+
+type Resource struct {
+	ID         string         ` + "`json:\"id\"`" + `
+	Owner      string         ` + "`json:\"owner\"`" + `
+	ShipmentID string         ` + "`json:\"shipmentId\"`" + `
+	ProductID  string         ` + "`json:\"productId\"`" + `
+	Country    string         ` + "`json:\"country\"`" + `
+	Total      platform.Money ` + "`json:\"total\"`" + `
+}
+
+type Output struct {
+	ID    string          ` + "`json:\"id\"`" + `
+	Price *platform.Money ` + "`json:\"price,omitempty\"`" + `
+	Extra any             ` + "`json:\"{{.P.Field}},omitempty\"`" + `
+}
+
+func Validate(input Input) error { return nil }
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error {
+{{- if .P.OwnerOnly}}
+	if caller.Has("customer") && !caller.Has("support") && resource.Owner != caller.UserID {
+		return factory.Forbidden("this is another customer's {{.P.Noun}}")
+	}
+{{- end}}
+	return nil
+}
+
+func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+	output := Output{ID: resource.ID}
+{{- if eq .P.Required "price"}}
+	price, err := env.Catalogue.Price(ctx, resource.ProductID)
+	if err != nil {
+		return Output{}, err
+	}
+	output.Price = &price
+{{- end}}
+	return output, nil
+}
+
+func Optional(ctx context.Context, services factory.Services, resource Resource, input Input, output *Output) error {
+{{- if eq .P.Optional "track"}}
+	value, err := services.Carrier.Track(ctx, resource.ShipmentID)
+{{- else if eq .P.Optional "score"}}
+	value, err := services.Fraud.Score(ctx, resource.ID, resource.Total)
+{{- else if eq .P.Optional "recommendations"}}
+	value, err := services.Catalogue.Recommendations(ctx, resource.ProductID)
+{{- else}}
+	value, err := services.Catalogue.Tax(ctx, resource.Country, resource.Total)
+{{- end}}
+	if err != nil {
+		return err
+	}
+	output.Extra = value
+	return nil
+}
+`
+
+const breakerSolution = `package {{.Package}}
+
+import (
+	"context"
+
+	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+)
+
+type Input struct {
+	ID string ` + "`json:\"-\" path:\"id\"`" + `
+}
+
+type Resource map[string]any
+
+type Output struct {
+	ID     string ` + "`json:\"id\"`" + `
+	Status string ` + "`json:\"status\"`" + `
+}
+
+func Validate(input Input) error { return nil }
+
+func Authorize(caller platform.Identity, resource Resource, input Input) error { return nil }
+
+func text(resource Resource, field string) string { value, _ := resource[field].(string); return value }
+
+func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+	if text(resource, "status") != "{{.P.From}}" {
+		return Output{}, factory.Conflict("the {{.P.Noun}} is not {{.P.From}}")
+	}
+{{- if eq .P.Operation "label"}}
+	var address platform.Address
+	if raw, ok := resource["address"].(map[string]any); ok {
+		address = platform.Address{Line1: text(raw, "line1"), City: text(raw, "city"), PostalCode: text(raw, "postalCode"), Country: text(raw, "country")}
+	}
+	result, err := env.Carrier.Label(ctx, input.ID, address)
+	if err != nil {
+		return Output{}, err
+	}
+	resource["{{.P.Result}}"] = result.ID
+{{- else if eq .P.Operation "cancel"}}
+	if err := env.Carrier.Cancel(ctx, text(resource, "labelId")); err != nil {
+		return Output{}, err
+	}
+{{- else if eq .P.Operation "reserve"}}
+	quantity, _ := resource["quantity"].(float64)
+	result, err := env.Inventory.Reserve(ctx, input.ID, text(resource, "sku"), int(quantity))
+	if err != nil {
+		return Output{}, err
+	}
+	resource["{{.P.Result}}"] = result.ID
+{{- else}}
+	if err := env.Inventory.Release(ctx, text(resource, "reservationId")); err != nil {
+		return Output{}, err
+	}
+{{- end}}
+	resource["status"] = "{{.P.To}}"
+	if _, err := env.Tx.Put("{{.P.Table}}", input.ID, resource, platform.Any); err != nil {
+		return Output{}, err
+	}
+	return Output{ID: input.ID, Status: "{{.P.To}}"}, nil
 }
 `

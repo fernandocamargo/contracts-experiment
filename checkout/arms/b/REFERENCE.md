@@ -387,7 +387,8 @@ func Process(ctx context.Context, env factory.Env, input Input) error {
 ### 2.10 `Optional` (`"optional": true`)
 
 ```go
-func Optional(ctx context.Context, services factory.Services, input Input, output *Output) error
+func Optional(ctx context.Context, services factory.Services, input Input, output *Output) error                     // without a resource
+func Optional(ctx context.Context, services factory.Services, resource Resource, input Input, output *Output) error  // with a resource
 ```
 
 **Decide:** which parts of the answer the feature can live without, and how to get them.

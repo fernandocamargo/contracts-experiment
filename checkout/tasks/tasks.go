@@ -130,7 +130,8 @@ func (policy Policy) feature() map[string]any {
 func (policy Policy) text() string {
 	return fmt.Sprintf("Call the %s with at most %d attempts in total. Retry only `platform.ErrUnavailable` and `platform.ErrTimeout`. "+
 		"Wait %d ms before the first retry, and double each wait up to %d ms. Add jitter to each wait: a random part of up to half the wait. Give each attempt %d ms. "+
-		"After %d failures in a row, open the circuit breaker for %d s: calls fail at once with 503, then one trial call decides.",
+		"After %d failures in a row, open the circuit breaker for %d s: calls fail at once with 503, then one trial call decides. "+
+		"Every failed attempt counts toward the breaker, so it can open before the last attempt.",
 		policy.Service, policy.Attempts, policy.BaseMS, policy.MaxMS, policy.Timeout, policy.Failures, policy.Cooldown)
 }
 

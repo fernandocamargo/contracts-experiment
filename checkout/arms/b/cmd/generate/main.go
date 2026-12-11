@@ -635,7 +635,12 @@ func wiring(pkg string, feature *Feature, present map[string]bool, bounds []boun
 		} else {
 			text += "Authorize: func(caller platform.Identity, _ struct{}, input Input) error { return Authorize(caller, input) },\n"
 		}
-		text += optional("Transient") + optional("Optional")
+		text += optional("Transient")
+		if present["Optional"] && feature.Resource == nil {
+			text += "Optional: func(ctx context.Context, services factory.Services, _ struct{}, input Input, output *Output) error { return Optional(ctx, services, input, output) },\n"
+		} else {
+			text += optional("Optional")
+		}
 		switch feature.Work {
 		case "apply":
 			text += "Apply: Apply,\n"

@@ -18,6 +18,7 @@ func TestTheReferenceHoldsEveryContractWithItsSignature(test *testing.T) {
 		{Kind: "http", Work: "steps"},
 		{Kind: "http", Work: "steps", Resource: &Resource{Table: "t", Param: "id"}, Idempotent: true},
 		{Kind: "http", Work: "steps", Optional: true},
+		{Kind: "http", Work: "steps", Optional: true, Resource: &Resource{Table: "t", Param: "id"}},
 		{Kind: "http", Work: "apply", Resource: &Resource{Table: "t", Param: "id"}},
 		{Kind: "http", Work: "claim", Resource: &Resource{Table: "t", Param: "id"}},
 		{Kind: "http", Work: "process"},

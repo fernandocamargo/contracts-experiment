@@ -26,7 +26,9 @@ func Mount(runtime *factory.Runtime, service *factory.Service) error {
 		},
 		Validate:  Validate,
 		Authorize: func(caller platform.Identity, _ struct{}, input Input) error { return Authorize(caller, input) },
-		Optional:  Optional,
+		Optional: func(ctx context.Context, services factory.Services, _ struct{}, input Input, output *Output) error {
+			return Optional(ctx, services, input, output)
+		},
 		Steps: func(ctx context.Context, env factory.Env, _ struct{}, input Input) (Output, error) {
 			return Steps(ctx, env, input)
 		},

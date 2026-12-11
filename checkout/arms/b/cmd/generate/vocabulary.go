@@ -165,7 +165,7 @@ func (feature *Feature) contracts() ([]kind, []contract) {
 			doc: "Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.", stub: "return Output{}, errors.New(\"not decided yet\")"})
 	}
 	if feature.Optional {
-		list = append(list, contract{name: "Optional", params: []param{ctxParam, servicesParam, inputParam, p("output", "*Output")}, results: []string{"error"}, required: true,
+		list = append(list, contract{name: "Optional", params: withResource(ctxParam, servicesParam, inputParam, p("output", "*Output")), results: []string{"error"}, required: true,
 			doc: "Optional adds the parts of the answer the feature can live without. When it fails, the build answers without them, with \"degraded\": true.", stub: "return nil"})
 	}
 	list = append(list, transient())

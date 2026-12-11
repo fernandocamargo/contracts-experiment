@@ -194,8 +194,9 @@ func checkMoney(test *testing.T, task tasks.Task, build Build) {
 		answer := send(service, caller, "x1", body, "k2", "t-2")
 		expect(test, "the provider down", answer, http.StatusServiceUnavailable)
 		safe(test, "the provider down", answer)
-		if got := operations(world, money, ""); got != money.Policy.Attempts {
-			test.Errorf("%d attempts, want %d", got, money.Policy.Attempts)
+		// The breaker counts every failed attempt, so it can open before the last attempt.
+		if got, want := operations(world, money, ""), min(money.Policy.Attempts, money.Policy.Failures); got != want {
+			test.Errorf("%d attempts, want %d (%d attempts, and the breaker opens after %d failures)", got, want, money.Policy.Attempts, money.Policy.Failures)
 		}
 		waits = sleepsSince(world, 0)
 		for index := 1; index < len(waits); index++ {

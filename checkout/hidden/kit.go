@@ -47,9 +47,16 @@ func world() *memory.World {
 }
 
 // start builds the service, and stops it when the test ends.
-func start(test *testing.T, build Build, world *memory.World) platform.Service {
+func start(test *testing.T, build Build, source any) platform.Service {
 	test.Helper()
-	service := build(world.Dependencies())
+	var deps platform.Dependencies
+	switch source := source.(type) {
+	case *memory.World:
+		deps = source.Dependencies()
+	case platform.Dependencies:
+		deps = source
+	}
+	service := build(deps)
 	if service.HTTP == nil && service.Consumers == nil {
 		test.Fatal("NewService returned an empty service")
 	}
