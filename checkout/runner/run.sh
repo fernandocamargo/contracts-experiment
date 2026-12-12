@@ -13,16 +13,17 @@
 # solutions, other runs), every other cell, ~/_dev, and the user's own agent config. OpenCode also denies directories
 # outside the workspace. The same for every way.
 #
-# LIMIT (seconds, default 1200) is the agent's wall-clock budget, the same for every way.
-# STEPS (default 30) is the agent's model-step budget, the same for every way: the loops of ways A and B+ get it as
-# --max-turns, and bare way B's one OpenCode call as its agent's steps. The budget batch measures it (#1440).
+# LIMIT (seconds, default 3600) is the agent's wall-clock budget, the same for every way.
+# STEPS (default 250) is the agent's model-step budget, the same for every way: the loops of ways A and B+ get it as
+# --max-turns, and bare way B's one OpenCode call as its agent's steps. The budget batches measured it: no run of 200
+# steps reached its limit, and the most was 188 (#1440, #1458).
 # AGENT=opencode (default), AGENT=reference (way B only: write the reference solution, a dry run of the harness), or
 # AGENT=none (the agent does nothing: every hidden check must fail), or AGENT=smoke (smoke.sh: one short OpenCode call
 # that writes a Go file, to prove that the way's harness loads; no checks, no score).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ARM=$1; MODEL=$2; TASK=$3
-LIMIT=${LIMIT:-1200}; STEPS=${STEPS:-30}; AGENT=${AGENT:-opencode}
+LIMIT=${LIMIT:-3600}; STEPS=${STEPS:-250}; AGENT=${AGENT:-opencode}
 ID="$(date +%Y%m%d-%H%M%S)-$ARM-$(echo "$MODEL" | tr '/:' '__')-$TASK"
 RUN="$ROOT/runs/checkout/$ID"
 WORKROOT=${WORKROOT:-$HOME/.cache/contracts-experiment-work}; CELL="$WORKROOT/$ID"
