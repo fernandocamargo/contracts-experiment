@@ -43,8 +43,9 @@ ENV
 
 # Ollama: a container has no systemd, so the server runs in the background here, with its log in /var/log. It always
 # restarts, from /: push.sh deletes and clones the repository again, and a server whose folder was deleted cannot start
-# a model ("cannot get current path"; every smoke test of the second budget batch failed on it, #1452).
-pkill -x ollama 2>/dev/null; sleep 2
+# a model ("cannot get current path"; every smoke test of the second budget batch failed on it, #1452). pkill exits 1
+# when no server runs, as on a fresh machine: "|| true" keeps set -e from ending the setup there (#1453).
+pkill -x ollama 2>/dev/null || true; sleep 2
 (cd / && nohup ollama serve > /var/log/ollama.log 2>&1 &)
 for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
 # MODELS: the base models this machine runs (default: all three), "none" for no model. Each gets its context alias
