@@ -46,8 +46,8 @@ ENV
 # a model ("cannot get current path"; every smoke test of the second budget batch failed on it, #1452). pkill exits 1
 # when no server runs, as on a fresh machine: "|| true" keeps set -e from ending the setup there (#1453).
 pkill -x ollama 2>/dev/null || true; sleep 2
-# Detached from the SSH session (no stdin, own session), or push.sh waits on it for ever (#1461).
-(cd / && setsid nohup ollama serve > /var/log/ollama.log 2>&1 < /dev/null &)
+# Detached from the SSH session: the subshell and Ollama keep no stdin, stdout or stderr of it, or push.sh waits for ever (#1461; 3f4f2f4 freed only Ollama, the subshell still held the session).
+(cd / && setsid nohup ollama serve > /var/log/ollama.log 2>&1 < /dev/null &) > /dev/null 2>&1 < /dev/null
 for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
 # MODELS: the base models this machine runs (default: all three), "none" for no model. Each gets its context alias
 # from checkout/runner/models/, as models.sh makes them on the Mac.
