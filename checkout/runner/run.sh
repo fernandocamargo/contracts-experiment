@@ -90,7 +90,7 @@ if arm == 'bp':
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
 if arm == 'b':
     # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
-    config["agent"] = {"build": {"steps": int(steps)}}
+    config["agents"] = {"build": {"steps": int(steps)}}  # OpenCode 2.4's key, as in ways A and B+ (the V1 key `agent` also held, #1476)
 config["provider"] = shared["provider"]
 # The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
 config["provider"]["ollama"]["models"].update({
