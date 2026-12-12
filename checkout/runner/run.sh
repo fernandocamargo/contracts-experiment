@@ -96,6 +96,7 @@ config["provider"] = shared["provider"]
 config["provider"]["ollama"]["models"].update({
     "qwen3-coder:30b-64k": {"name": "Qwen3-Coder 30B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
     "gpt-oss:20b-64k": {"name": "gpt-oss 20B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
+    "devstral:24b-64k": {"name": "Devstral 24B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
     "llama3.1:8b-32k": {"name": "Llama 3.1 8B, 32K", "tool_call": True, "limit": {"context": 32768, "output": 4096}},
 })
 config["experimental"] = {"full_codemode": False, "codemode_vm": False, "codemode_repl": False, "codemode_agents": False}

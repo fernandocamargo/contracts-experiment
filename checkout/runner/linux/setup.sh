@@ -50,13 +50,14 @@ pkill -x ollama 2>/dev/null || true; sleep 2
 for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
 # MODELS: the base models this machine runs (default: all three), "none" for no model. Each gets its context alias
 # from checkout/runner/models/, as models.sh makes them on the Mac.
-MODELS=${MODELS:-qwen3-coder:30b gpt-oss:20b llama3.1:8b}
+MODELS=${MODELS:-qwen3-coder:30b gpt-oss:20b devstral:24b}
 if [ "$MODELS" != none ]; then
   for model in $MODELS; do
     ollama pull "$model"
     case "$model" in
       qwen3-coder:30b) ollama create qwen3-coder:30b-64k -f "$ROOT/checkout/runner/models/qwen3-coder-30b-64k.Modelfile" ;;
       gpt-oss:20b) ollama create gpt-oss:20b-64k -f "$ROOT/checkout/runner/models/gpt-oss-20b-64k.Modelfile" ;;
+      devstral:24b) ollama create devstral:24b-64k -f "$ROOT/checkout/runner/models/devstral-24b-64k.Modelfile" ;;
       llama3.1:8b) ollama create llama3.1:8b-32k -f "$ROOT/checkout/runner/models/llama3.1-8b-32k.Modelfile" ;;
       *) echo "unknown model $model"; exit 1 ;;
     esac

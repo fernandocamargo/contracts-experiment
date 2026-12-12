@@ -11,5 +11,5 @@ git -C "$ROOT" bundle create "$BUNDLE" HEAD
 scp -o StrictHostKeyChecking=accept-new -P "$PORT" "$BUNDLE" "$TARGET:/root/contracts-experiment.bundle"
 rm -f "$BUNDLE"
 ssh -o StrictHostKeyChecking=accept-new -p "$PORT" "$TARGET" "set -e; rm -rf /root/contracts-experiment; git clone -q /root/contracts-experiment.bundle /root/contracts-experiment
-  cd /root/contracts-experiment && MODELS='${MODELS:-qwen3-coder:30b gpt-oss:20b llama3.1:8b}' checkout/runner/linux/setup.sh
+  cd /root/contracts-experiment && MODELS='${MODELS:-qwen3-coder:30b gpt-oss:20b devstral:24b}' checkout/runner/linux/setup.sh
   checkout/runner/linux/check-isolation.sh"
