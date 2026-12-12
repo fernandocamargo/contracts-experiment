@@ -36,10 +36,20 @@ def walk(value):
             walk(item)
     elif isinstance(value, list):
         for item in value: walk(item)
+# Every tool call, and the calls to a tool that the agent does not have (#1460): OpenCode answers them with an error
+# that starts "No tool named". gpt-oss calls its training's browser tools (search, open, find) in every way.
+tool_calls = 0
+unknown_tools = collections.Counter()
 for path in glob.glob(os.path.join(run, 'agent', '*.jsonl')):
     for line in open(path, encoding='utf-8', errors='replace'):
-        try: walk(json.loads(line))
-        except ValueError: pass
+        try: event = json.loads(line)
+        except ValueError: continue
+        walk(event)
+        part = event.get('part') if isinstance(event, dict) and event.get('type') == 'tool_use' else None
+        if isinstance(part, dict):
+            tool_calls += 1
+            state = part.get('state') or {}
+            if str(state.get('error', '')).startswith('No tool named'): unknown_tools[str(part.get('tool'))] += 1
 # A run the model's provider refused (a usage limit, a rate limit, an outage) says nothing about the ways: it is
 # invalid, and the batch stops. The marks are the provider's own words in the transcripts.
 # Only the provider's own error events count, never the model's text (a task about rate limits mentions them).
@@ -57,6 +67,7 @@ summary = {
     'failed_checks': failed, 'rule_findings': len(findings), 'outside_changes': outside,
     'request_run': request_run, 'requested_contract': os.path.exists(os.path.join(run, 'REQUEST.md')),
     'lines_added': added, 'lines_removed': removed, 'seconds': int(seconds), 'tokens': dict(tokens),
+    'tool_calls': tool_calls, 'unknown_tool_calls': dict(unknown_tools),
 }
 json.dump(summary, open(os.path.join(run, 'summary.json'), 'w'), indent=1)
 print(f"{os.path.basename(run)}: {'INVALID (' + invalid + '), ' if invalid else ''}build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
