@@ -13,32 +13,47 @@
 # solutions, other runs), every other cell, ~/_dev, and the user's own agent config. OpenCode also denies directories
 # outside the workspace. The same for every way.
 #
-# LIMIT (seconds, default 1200) is the agent's wall-clock budget, the same for both arms.
+# LIMIT (seconds, default 1200) is the agent's wall-clock budget, the same for every way.
+# STEPS (default 30) is the agent's model-step budget, the same for every way: the loops of ways A and B+ get it as
+# --max-turns, and bare way B's one OpenCode call as its agent's steps. The budget batch measures it (#1440).
 # AGENT=opencode (default), AGENT=reference (way B only: write the reference solution, a dry run of the harness), or
 # AGENT=none (the agent does nothing: every hidden check must fail), or AGENT=smoke (smoke.sh: one short OpenCode call
 # that writes a Go file, to prove that the way's harness loads; no checks, no score).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ARM=$1; MODEL=$2; TASK=$3
-LIMIT=${LIMIT:-1200}; AGENT=${AGENT:-opencode}
+LIMIT=${LIMIT:-1200}; STEPS=${STEPS:-30}; AGENT=${AGENT:-opencode}
 ID="$(date +%Y%m%d-%H%M%S)-$ARM-$(echo "$MODEL" | tr '/:' '__')-$TASK"
 RUN="$ROOT/runs/checkout/$ID"
 WORKROOT=${WORKROOT:-$HOME/.cache/contracts-experiment-work}; CELL="$WORKROOT/$ID"
-WORK="$CELL/work"; AGENT_DIR="$CELL/agent"; AGENT_HOME="$CELL/home"; SHARED_GO="$HOME/.cache/contracts-experiment-go"
+WORK="$CELL/work"; AGENT_DIR="$CELL/agent"; AGENT_HOME="$CELL/home"; SHARED_GO="${SHARED_GO:-$HOME/.cache/contracts-experiment-go}"
 mkdir -p "$WORK" "$AGENT_DIR" "$AGENT_HOME" "$SHARED_GO/gopath" "$SHARED_GO/gocache" "$RUN/agent" "$ROOT/runs/bin"
-PROFILE="(version 1)(allow default)
-(deny file-read* file-write* (subpath \"$ROOT\") (subpath \"$WORKROOT\") (subpath \"$HOME/_dev\") (subpath \"$HOME/.claude\")
-  (subpath \"$HOME/.agents\") (subpath \"$HOME/.codex\") (subpath \"$HOME/.config\") (subpath \"$HOME/Documents\")
-  (subpath \"$HOME/Desktop\") (subpath \"$HOME/Downloads\"))
-(allow file-read* file-write* (subpath \"$CELL\"))
-(allow file-read-metadata file-write-create (literal \"$WORKROOT\"))"
-# The last rule lets \`mkdir -p\` pass over the folder of the cells: without it, the sandbox answers \"not permitted\"
-# instead of \"exists\", and the loops of ways A and B+ stop before they start. It allows nothing inside that folder.
-# sandboxed runs a command as the agent: its cell only, a fresh home, no global agent config.
-sandboxed() {
-  env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" \
-    sandbox-exec -p "$PROFILE" "$@"
-}
+printf '{"steps": %s, "seconds": %s}\n' "$STEPS" "$LIMIT" > "$RUN/budget.json"  # the budget this run had
+if [ "$(uname)" = Darwin ]; then
+  PROFILE="(version 1)(allow default)
+  (deny file-read* file-write* (subpath \"$ROOT\") (subpath \"$WORKROOT\") (subpath \"$HOME/_dev\") (subpath \"$HOME/.claude\")
+    (subpath \"$HOME/.agents\") (subpath \"$HOME/.codex\") (subpath \"$HOME/.config\") (subpath \"$HOME/Documents\")
+    (subpath \"$HOME/Desktop\") (subpath \"$HOME/Downloads\"))
+  (allow file-read* file-write* (subpath \"$CELL\"))
+  (allow file-read-metadata file-write-create (literal \"$WORKROOT\"))"
+  # The last rule lets \`mkdir -p\` pass over the folder of the cells: without it, the sandbox answers \"not permitted\"
+  # instead of \"exists\", and the loops of ways A and B+ stop before they start. It allows nothing inside that folder.
+  # sandboxed runs a command as the agent: its cell only, a fresh home, no global agent config.
+  sandboxed() {
+    env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" \
+      sandbox-exec -p "$PROFILE" "$@"
+  }
+else
+  # Linux (the rented machines, linux/setup.sh): the runner runs as root, and the agent runs as AGENT_USER, which owns
+  # only its cell. The repository (hidden tests and references included) is in root's home, which AGENT_USER cannot
+  # enter. WORKROOT lets AGENT_USER pass through, but not list the cells. Each machine runs one run at a time.
+  AGENT_USER=${AGENT_USER:-agent}
+  sandboxed() {
+    chown -R "$AGENT_USER": "$CELL" "$SHARED_GO"
+    runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 \
+      GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" "$@"
+  }
+fi
 cd "$ROOT" || exit 1
 go build -o "$ROOT/runs/bin/tasks" ./checkout/cmd/tasks && go build -o "$ROOT/runs/bin/checkout-rules" ./checkout/runner/rules || exit 1
 TASKS="$ROOT/runs/bin/tasks"
@@ -49,9 +64,9 @@ ACT="Work with your tools now: read the files you need, edit the code, and run t
 
 # OpenCode's settings for both arms: way A's provider block (the same models and context limits), and code mode off.
 opencode_settings() { # <file> <arm>
-  python3 -I - "$1" "$2" "$ROOT/arms/a/harness/opencode.json" <<'PY'
+  python3 -I - "$1" "$2" "$ROOT/arms/a/harness/opencode.json" "$STEPS" <<'PY'
 import json, sys
-path, arm, source = sys.argv[1:4]
+path, arm, source, steps = sys.argv[1:5]
 shared = json.load(open(source))
 config = json.load(open(path)) if arm == 'a' else {
     "$schema": "https://opencode.ai/config.json", "lsp": False, "mcp": {},
@@ -73,8 +88,8 @@ if arm == 'bp':
         config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
 if arm == 'b':
-    # Bare way B's one OpenCode call stops at 30 model steps, as the loops of ways A and B+ stop at 30 turns (#1395).
-    config["agent"] = {"build": {"steps": 30}}
+    # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
+    config["agent"] = {"build": {"steps": int(steps)}}
 config["provider"] = shared["provider"]
 # The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
 config["provider"]["ollama"]["models"].update({
@@ -145,10 +160,10 @@ START=$(date +%s); STATUS=0
 case "$AGENT" in
   opencode)
     if [ "$ARM" = a ]; then
-      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --max-turns "$STEPS" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120 # run-task.sh keeps its own budget; this only stops a hang
     elif [ "$ARM" = bp ]; then
-      (cd "$WORK" && sandboxed ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      (cd "$WORK" && sandboxed ./checkout/arms/b/plus/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --max-turns "$STEPS" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120
     else
       (cd "$WORK" && sandboxed opencode run --model "$MODEL" --auto --standalone --archived --format json "$(cat "$RUN/spec.md")" > "$AGENT_DIR/transcript.jsonl" 2> "$RUN/agent.out") & AGENTPID=$!
