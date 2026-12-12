@@ -8,8 +8,8 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TARGET=$1; PORT=${2:-22}
 BUNDLE=$(mktemp -t contracts-experiment).bundle
 git -C "$ROOT" bundle create "$BUNDLE" HEAD
-scp -P "$PORT" "$BUNDLE" "$TARGET:/root/contracts-experiment.bundle"
+scp -o StrictHostKeyChecking=accept-new -P "$PORT" "$BUNDLE" "$TARGET:/root/contracts-experiment.bundle"
 rm -f "$BUNDLE"
-ssh -p "$PORT" "$TARGET" "set -e; rm -rf /root/contracts-experiment; git clone -q /root/contracts-experiment.bundle /root/contracts-experiment
+ssh -o StrictHostKeyChecking=accept-new -p "$PORT" "$TARGET" "set -e; rm -rf /root/contracts-experiment; git clone -q /root/contracts-experiment.bundle /root/contracts-experiment
   cd /root/contracts-experiment && MODELS='${MODELS:-qwen3-coder:30b gpt-oss:20b llama3.1:8b}' checkout/runner/linux/setup.sh
   checkout/runner/linux/check-isolation.sh"

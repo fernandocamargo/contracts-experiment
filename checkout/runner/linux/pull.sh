@@ -4,4 +4,4 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TARGET=$1; PORT=${2:-22}
-rsync -a -e "ssh -p $PORT" "$TARGET:/root/contracts-experiment/runs/checkout/" "$ROOT/runs/checkout/"
+rsync -a -e "ssh -o StrictHostKeyChecking=accept-new -p $PORT" "$TARGET:/root/contracts-experiment/runs/checkout/" "$ROOT/runs/checkout/"
