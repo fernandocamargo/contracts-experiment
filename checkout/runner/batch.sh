@@ -16,7 +16,10 @@ random.Random(int(sys.argv[1])).shuffle(runs)
 print('\n'.join(' '.join(run) for run in runs))" "$SEED")
 # Every way's harness must load before the batch (smoke.sh); a batch never runs with a dead harness again.
 for model in ${MODELS//,/ }; do
-  if ! "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1; then
+  # One retry: a model can miss one short call (gpt-oss did on one machine of the budget batch, and passed on another).
+  # A dead harness fails both times.
+  if ! "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1 \
+    && ! "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1; then
     echo "The smoke test failed for $model: the batch does not start. See $LIST.smoke"; exit 3
   fi
 done

@@ -184,7 +184,10 @@ case "$AGENT" in
   *) echo "unknown AGENT $AGENT"; exit 1 ;;
 esac
 END=$(date +%s)
-# The agent is done: its cell moves into the run's record, where no later agent can read it.
+# The agent is done: on Linux its cell goes back to root, so the agent keeps no access and git reads the work as the
+# runner's own (git refuses a repository that another user owns, and the diff of every budget run failed: #1452).
+[ "$(uname)" = Darwin ] || chown -R root: "$CELL"
+# Its cell moves into the run's record, where no later agent can read it.
 cp -R "$AGENT_DIR/." "$RUN/agent/" 2>/dev/null
 mv "$WORK" "$RUN/work" && WORK="$RUN/work" && rm -rf "$CELL"
 [ "$AGENT" = smoke ] && { echo "$RUN"; exit 0; }
