@@ -41,11 +41,12 @@ export SHARED_GO=/srv/go
 export AGENT_USER=agent
 ENV
 
-# Ollama: a container has no systemd, so the server runs in the background here, with its log in /var/log.
-if ! curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
-  nohup ollama serve > /var/log/ollama.log 2>&1 &
-  for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
-fi
+# Ollama: a container has no systemd, so the server runs in the background here, with its log in /var/log. It always
+# restarts, from /: push.sh deletes and clones the repository again, and a server whose folder was deleted cannot start
+# a model ("cannot get current path"; every smoke test of the second budget batch failed on it, #1452).
+pkill -x ollama 2>/dev/null; sleep 2
+(cd / && nohup ollama serve > /var/log/ollama.log 2>&1 &)
+for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
 # MODELS: the base models this machine runs (default: all three), "none" for no model. Each gets its context alias
 # from checkout/runner/models/, as models.sh makes them on the Mac.
 MODELS=${MODELS:-qwen3-coder:30b gpt-oss:20b llama3.1:8b}
