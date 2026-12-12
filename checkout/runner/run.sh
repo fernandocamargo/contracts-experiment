@@ -115,7 +115,8 @@ The build already wrote, in each folder, a contracts.go with every type and func
 zz_generated.go. Write the types and the functions in contracts.go. Do not edit feature.json or zz_generated.go."
   else
     WHERE="The team has no feature.json for this feature: none of the factory's kinds can say what it is yet. Its folder
-is $EMPTY"
+is $EMPTY
+The build wrote no contracts.go there: it writes one only from a feature.json."
   fi
   cat > "$RUN/spec.md" <<PROMPT
 You work in a Go service. Write this feature.

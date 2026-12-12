@@ -1,10 +1,10 @@
 # Checkout service: way B+ agent instructions
 
-Work with your tools now: read the files you need, write the contracts, and run `./checkout/arms/b/plus/scripts/check.sh`. Do not stop to describe a plan. Do not stop until `./checkout/arms/b/plus/scripts/check.sh` exits 0.
+Work with your tools now: read the files you need, write the contracts, and run `./checkout/arms/b/plus/scripts/check.sh`. Do not stop to describe a plan. Do not stop until `./checkout/arms/b/plus/scripts/check.sh` exits 0, or until you wrote `REQUEST.md`.
 
 ## You write decisions. The build writes the plumbing.
 
-Each feature is a folder in `checkout/arms/b/features/`. The team wrote its `feature.json`. The build wrote `zz_generated.go` (the wiring) and a stub of every contract in `contracts.go`. You write only the types and the functions in `contracts.go`.
+Each feature is a folder in `checkout/arms/b/features/`. The team wrote its `feature.json`. The build wrote `zz_generated.go` (the wiring) and a stub of every contract in `contracts.go`. You write only the types and the functions in `contracts.go`. When no contract fits the task, you write `REQUEST.md` instead (see "When no contract fits").
 
 ## Workflow (every feature)
 
