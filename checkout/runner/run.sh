@@ -85,7 +85,7 @@ if [ "$(uname)" = Darwin ]; then
   # The agent starts from a clean environment: only these variables pass. A runner started from another agent's
   # session (Claude Code, Codex) would otherwise pass that session's variables, its tokens included, to the run.
   CLEAN_ENV=(PATH="$PATH" USER="$USER" LOGNAME="${LOGNAME:-$USER}" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}"
-    ${OLLAMA_HOST:+OLLAMA_HOST="$OLLAMA_HOST"} HOME="$AGENT_HOME" GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache")
+    ${OLLAMA_HOST:+OLLAMA_HOST="$OLLAMA_HOST"} ${VARIANT:+VARIANT="$VARIANT"} HOME="$AGENT_HOME" GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache")
   # RUNNER_PASS_ENV names more variables to pass (the runner's tests use it for their fake agent).
   for name in ${RUNNER_PASS_ENV:-}; do [ -n "${!name+x}" ] && CLEAN_ENV+=("$name=${!name}"); done
   sandboxed() {
@@ -119,6 +119,11 @@ if [ "$ARM" = c ]; then
   (cd checkout/arms/c && go build -o "$ROOT/runs/bin/drive" ./cmd/drive && go build -o "$ROOT/runs/bin/interpret" ./cmd/interpret) || exit 1
   mkdir -p "$CELL/bin"
   cp "$ROOT/runs/bin/drive" "$ROOT/runs/bin/interpret" "$CELL/bin/"
+  # The perfect-order diagnostic: the driver runs the adapter next to its own executable (VARIANT=perfect, spec section 4).
+  if [ "${VARIANT:-}" = perfect ]; then
+    (cd checkout/arms/c && go build -o "$ROOT/runs/bin/perfect" ./cmd/perfect) || exit 1
+    cp "$ROOT/runs/bin/perfect" "$CELL/bin/"
+  fi
 fi
 NAME=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;print(json.load(sys.stdin)['name'])") || exit 1
 "$TASKS" text "$TASK" > "$RUN/task.md"
