@@ -3,7 +3,7 @@
 # <models> is one model, or several separated by commas. Each task runs with every model, in every way of WAYS
 # (default: a b bp). The run folders are listed in runs/checkout/batches/<name>.txt, for report.py, with a timed log
 # beside it. The batch starts only when the smoke test passes, and stops at the first run that the model's provider refused.
-set -u
+set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 NAME=$1; MODELS=$2; SEED=$3; shift 3
 LIST="$ROOT/runs/checkout/batches/$NAME.txt"
@@ -18,18 +18,33 @@ print('\n'.join(' '.join(run) for run in runs))" "$SEED")
 for model in ${MODELS//,/ }; do
   # One retry: a model can miss one short call (gpt-oss did on one machine of the budget batch, and passed on another).
   # A dead harness fails both times.
-  if ! "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1 \
-    && ! "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1; then
+  for attempt in 1 2; do
+    "$ROOT/checkout/runner/smoke.sh" "$model" $WAYS >> "$LIST.smoke" 2>&1; SMOKE_STATUS=$?
+    [ "$SMOKE_STATUS" = 0 ] && break
+    if [ "$SMOKE_STATUS" = 4 ]; then
+      echo "The token scan did not pass: the batch does not start. See $LIST.smoke"; exit 4
+    fi
+  done
+  if [ "$SMOKE_STATUS" != 0 ]; then
     echo "The smoke test failed for $model: the batch does not start. See $LIST.smoke"; exit 3
   fi
 done
 echo "$RUNS" > "$LIST.order"
 echo "$(date '+%Y-%m-%d %H:%M:%S') start: $(echo "$RUNS" | wc -l | tr -d ' ') runs" >> "$LIST.log"
 while read -r way model task; do
-  line=$("$ROOT/checkout/runner/run.sh" "$way" "$model" "$task" 2>&1 | tail -1)
+  line=$("$ROOT/checkout/runner/run.sh" "$way" "$model" "$task" 2>&1 | tail -1); STATUS=$?
   echo "$line"
   echo "$(date '+%Y-%m-%d %H:%M:%S') $line" >> "$LIST.log"
-  echo "${line%%:*}" >> "$LIST"
+  record=${line%%:*}; record=${record##*/}
+  echo "$record" >> "$LIST"
+  if ! python3 -I "$ROOT/checkout/runner/token_scan.py" --check "$ROOT/runs/checkout/$record"; then
+    echo "The token scan did not pass: the batch stops here."
+    exit 4
+  fi
+  if [ "$STATUS" != 0 ]; then
+    echo "The runner failed: the batch stops here."
+    exit 1
+  fi
   if [[ "$line" == *INVALID* ]]; then
     echo "The model's provider refused a run: the batch stops here. Runs after it would be invalid too."
     exit 2

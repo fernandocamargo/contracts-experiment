@@ -7,9 +7,16 @@ SETTINGS_FILE = Path(__file__).resolve().parents[1] / "arms/c/driver/model-setti
 SETTINGS = json.loads(SETTINGS_FILE.read_text())
 
 
+def provider_for(model):
+    provider = model.split("/", 1)[0]
+    return provider if provider in ("openai", "google", "anthropic", "claude-agent") and "/" in model else "ollama"
+
+
 def opencode_models():
     models = {}
     for alias, settings in SETTINGS.items():
+        if provider_for(alias) != "ollama":
+            continue
         model = {"name": alias, "tool_call": True,
                  "limit": {"context": settings["context"], "output": settings["output"]}}
         if settings["opencode_options"]:

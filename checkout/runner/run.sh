@@ -25,26 +25,75 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ARM=$1; MODEL=$2; TASK=$3
 case "$ARM" in 0|a|b|bp|c) ;; *) echo "unknown arm $ARM"; exit 2 ;; esac
 LIMIT=${LIMIT:-3600}; STEPS=${STEPS:-250}; AGENT=${AGENT:-opencode}
+FRONTIER=0; CLAUDE=0
+FRONTIER_AUTH=${FRONTIER_AUTH:-$HOME/.contracts-experiment-auth}
+# The sandbox matches real paths, so resolve symbolic links (macOS: /var is /private/var).
+FRONTIER_AUTH=$(cd "$FRONTIER_AUTH" 2>/dev/null && pwd -P || echo "$FRONTIER_AUTH")
+case "$MODEL" in
+  openai/*|google/*|anthropic/*|claude-agent/*)
+    [ "$ARM" != c ] || { echo "way C refuses frontier models: its driver calls Ollama directly" >&2; exit 2; }
+    [ "$(uname)" = Darwin ] || { echo "frontier models require macOS; Linux is not supported" >&2; exit 2; }
+    FRONTIER=1 ;;
+esac
+[[ "$MODEL" == claude-agent/* ]] && CLAUDE=1
 ID="$(date +%Y%m%d-%H%M%S)-$ARM-$(echo "$MODEL" | tr '/:' '__')-$TASK${VARIANT:+-$VARIANT}"
 RUN="$ROOT/runs/checkout/$ID"
 WORKROOT=${WORKROOT:-$HOME/.cache/contracts-experiment-work}; CELL="$WORKROOT/$ID"
 WORK="$CELL/work"; AGENT_DIR="$CELL/agent"; AGENT_HOME="$CELL/home"; SHARED_GO="${SHARED_GO:-$HOME/.cache/contracts-experiment-go}"
 mkdir -p "$WORK" "$AGENT_DIR" "$AGENT_HOME" "$SHARED_GO/gopath" "$SHARED_GO/gocache" "$RUN/agent" "$ROOT/runs/bin"
+RESULT_REPORTED=0
+cleanup_auth() {
+  [ "$FRONTIER" = 1 ] || return 0
+  rm -rf -- "$AGENT_HOME/.local/share/opencode" || return 1
+  if [ "$CLAUDE" = 1 ]; then rm -rf -- "$FRONTIER_AUTH/claude/projects"; fi
+}
+terminate_tree() {
+  local child
+  for child in $(pgrep -P "$1"); do terminate_tree "$child"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
+finish_run() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [ -n "${AGENTPID:-}" ]; then terminate_tree "$AGENTPID"; wait "$AGENTPID" 2>/dev/null; fi
+  if [ -n "${WATCH:-}" ]; then terminate_tree "$WATCH"; wait "$WATCH" 2>/dev/null; fi
+  cleanup_auth || status=1
+  python3 -I "$ROOT/checkout/runner/token_scan.py" "$RUN" || status=1
+  [ "$RESULT_REPORTED" = 1 ] || echo "$RUN"
+  exit "$status"
+}
+trap finish_run EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 printf '{"steps": %s, "seconds": %s}\n' "$STEPS" "$LIMIT" > "$RUN/budget.json"  # the budget this run had
 if [ "$(uname)" = Darwin ]; then
   # macOS has no AGENT_USER: keep its existing sandbox and file permissions unchanged.
   PROFILE="(version 1)(allow default)
   (deny file-read* file-write* (subpath \"$ROOT\") (subpath \"$WORKROOT\") (subpath \"$HOME/_dev\") (subpath \"$HOME/.claude\")
     (subpath \"$HOME/.agents\") (subpath \"$HOME/.codex\") (subpath \"$HOME/.config\") (subpath \"$HOME/Documents\")
-    (subpath \"$HOME/Desktop\") (subpath \"$HOME/Downloads\"))
+    (subpath \"$HOME/Desktop\") (subpath \"$HOME/Downloads\") (subpath \"$FRONTIER_AUTH\"))
   (allow file-read* file-write* (subpath \"$CELL\"))
   (allow file-read-metadata file-write-create (literal \"$WORKROOT\"))"
+  if [ "$CLAUDE" = 1 ]; then
+    PROFILE="$PROFILE
+    (allow file-read-metadata (literal \"$FRONTIER_AUTH\"))
+    (allow file-read* file-write* (subpath \"$FRONTIER_AUTH/claude\"))"
+  fi
   # The last rule lets \`mkdir -p\` pass over the folder of the cells: without it, the sandbox answers \"not permitted\"
   # instead of \"exists\", and the loops of ways A and B+ stop before they start. It allows nothing inside that folder.
   # sandboxed runs a command as the agent: its cell only, a fresh home, no global agent config.
+  # The agent starts from a clean environment: only these variables pass. A runner started from another agent's
+  # session (Claude Code, Codex) would otherwise pass that session's variables, its tokens included, to the run.
+  CLEAN_ENV=(PATH="$PATH" USER="$USER" LOGNAME="${LOGNAME:-$USER}" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}"
+    ${OLLAMA_HOST:+OLLAMA_HOST="$OLLAMA_HOST"} HOME="$AGENT_HOME" GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache")
+  # RUNNER_PASS_ENV names more variables to pass (the runner's tests use it for their fake agent).
+  for name in ${RUNNER_PASS_ENV:-}; do [ -n "${!name+x}" ] && CLEAN_ENV+=("$name=${!name}"); done
   sandboxed() {
-    env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" \
-      sandbox-exec -p "$PROFILE" "$@"
+    if [ "$CLAUDE" = 1 ]; then
+      env -i "${CLEAN_ENV[@]}" CLAUDE_CONFIG_DIR="$FRONTIER_AUTH/claude" sandbox-exec -p "$PROFILE" "$@"
+      return $?
+    fi
+    env -i "${CLEAN_ENV[@]}" OPENCODE_DISABLE_CLAUDE_CODE=1 sandbox-exec -p "$PROFILE" "$@"
   }
 else
   # Linux (the rented machines, linux/setup.sh): the runner runs as root, and AGENT_USER first owns its cell;
@@ -78,12 +127,12 @@ ACT="Work with your tools now: read the files you need, edit the code, and run t
 
 # OpenCode's settings for both arms: way A's provider block (the same models and context limits), and code mode off.
 opencode_settings() { # <file|--permission-paths|--file-mode-paths> <arm>
-  python3 -I - "$1" "$2" "$ROOT/arms/a/harness/opencode.json" "$STEPS" <<'PY'
+  python3 -I - "$1" "$2" "$ROOT/arms/a/harness/opencode.json" "$STEPS" "${MODEL:-}" "${FRONTIER_AUTH:-}" <<'PY'
 import json, sys
 from pathlib import Path
 path, arm, source, steps = sys.argv[1:5]
 sys.path.insert(0, str(Path(source).resolve().parents[3] / 'checkout/runner'))
-from model_settings import DENIED_TOOLS, opencode_models
+from model_settings import DENIED_TOOLS, opencode_models, provider_for
 plain = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'arms/a/harness/**', 'opencode.json')
 factory = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'checkout/arms/b/factory/**',
            'checkout/arms/b/cmd/**', 'checkout/arms/b/REFERENCE.md', '**/zz_generated.go',
@@ -125,8 +174,13 @@ config["permission"].update(dict.fromkeys(DENIED_TOOLS, "deny"))
 if arm in ('0', 'b'):
     # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
     config["agents"] = {"build": {"steps": int(steps)}}  # OpenCode 2.4's key, as in ways A and B+ (the V1 key `agent` also held, #1476)
-config["provider"] = shared["provider"]
-config["provider"]["ollama"]["models"].update(opencode_models())
+provider = provider_for(sys.argv[5] if len(sys.argv) > 5 else '')
+config["enabled_providers"] = [provider]
+config["provider"] = {"ollama": shared["provider"]["ollama"]} if provider == 'ollama' else {}
+if provider == 'ollama':
+    config["provider"]["ollama"]["models"].update(opencode_models())
+if provider == 'claude-agent':
+    config["providers"] = {"claude-agent": {"settings": {"configDir": str(Path(sys.argv[6]) / 'claude')}}}
 config["experimental"] = {"full_codemode": False, "codemode_vm": False, "codemode_repl": False, "codemode_agents": False}
 json.dump(config, open(path, "w"), indent=2)
 PY
@@ -207,6 +261,19 @@ fi
 cp "$RUN/spec.md" "$CELL/spec.md"
 cp "$RUN/task.md" "$CELL/task.md"
 
+if [ "$FRONTIER" = 1 ]; then
+  AUTH_SOURCE="$FRONTIER_AUTH/home/.local/share/opencode/opencode.db"
+  AUTH_TARGET="$AGENT_HOME/.local/share/opencode/opencode.db"
+  [ -f "$AUTH_SOURCE" ] || { echo "frontier sign-in database is missing" >&2; exit 1; }
+  if [ "$CLAUDE" = 1 ] && [ ! -d "$FRONTIER_AUTH/claude" ]; then
+    echo "frontier sign-in folder for the selected provider is missing" >&2; exit 1
+  fi
+  mkdir -p "$(dirname "$AUTH_TARGET")" || exit 1
+  BACKUP_TARGET=${AUTH_TARGET//\\/\\\\}; BACKUP_TARGET=${BACKUP_TARGET//\"/\\\"}
+  sqlite3 "$AUTH_SOURCE" ".backup \"$BACKUP_TARGET\"" > /dev/null 2>&1 \
+    || { echo "frontier sign-in database backup failed" >&2; exit 1; }
+fi
+
 START=$(date +%s); STATUS=0
 case "$AGENT" in
   opencode)
@@ -224,9 +291,10 @@ case "$AGENT" in
       GRACE=0
     fi
     # The watcher stops a run past its budget. Its sleep must not hold the run's output open after the agent ends.
-    ( sleep $((LIMIT + GRACE)); kill -TERM $AGENTPID 2>/dev/null; pkill -TERM -P $AGENTPID 2>/dev/null ) > /dev/null 2>&1 & WATCH=$!
+    ( sleep $((LIMIT + GRACE)); terminate_tree "$AGENTPID" ) > /dev/null 2>&1 & WATCH=$!
     wait $AGENTPID; STATUS=$?
-    pkill -P $WATCH 2>/dev/null; kill $WATCH 2>/dev/null; wait $WATCH 2>/dev/null ;;
+    terminate_tree "$AGENTPID"; AGENTPID=
+    terminate_tree "$WATCH"; wait "$WATCH" 2>/dev/null; WATCH= ;;
   reference)
     case "$ARM" in 0|a|c) echo "AGENT=reference is for ways B and B+"; exit 1 ;; esac
     "$TASKS" reference-b "$TASK" "$WORK/checkout/arms/b/features" ;;
@@ -235,17 +303,22 @@ case "$AGENT" in
     [ "$ARM" = c ] && { echo "way C uses the driver's public-example dry run, not the OpenCode tool smoke"; exit 1; }
     (cd "$WORK" && sandboxed opencode run --model "$MODEL" --auto --standalone --archived --print-logs --format json \
       "Use the write tool once: write the file smokecheck/smoke.go with the two lines 'package smokecheck' and 'const Ready = true'. Then stop." \
-      > "$AGENT_DIR/transcript.jsonl" 2> "$RUN/agent.out") ;;
+      > "$AGENT_DIR/transcript.jsonl" 2> "$RUN/agent.out") & AGENTPID=$!
+    ( sleep "$LIMIT"; terminate_tree "$AGENTPID" ) > /dev/null 2>&1 & WATCH=$!
+    wait "$AGENTPID"; STATUS=$?
+    terminate_tree "$AGENTPID"; AGENTPID=
+    terminate_tree "$WATCH"; wait "$WATCH" 2>/dev/null; WATCH= ;;
   *) echo "unknown AGENT $AGENT"; exit 1 ;;
 esac
 END=$(date +%s)
+cleanup_auth || exit 1
 # The agent is done: on Linux its cell goes back to root, so the agent keeps no access and git reads the work as the
 # runner's own (git refuses a repository that another user owns, and the diff of every budget run failed: #1452).
 [ "$(uname)" = Darwin ] || chown -R root: "$CELL"
 # Its cell moves into the run's record, where no later agent can read it.
 cp -R "$AGENT_DIR/." "$RUN/agent/" 2>/dev/null
 mv "$WORK" "$RUN/work" && WORK="$RUN/work" && rm -rf "$CELL"
-[ "$AGENT" = smoke ] && { echo "$RUN"; exit 0; }
+[ "$AGENT" = smoke ] && { RESULT_REPORTED=1; echo "$RUN"; exit "$STATUS"; }
 
 # The experiment's checks.
 for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$folder/REQUEST.md" "$RUN/REQUEST.md"; done
@@ -265,4 +338,5 @@ EXISTING=(); for folder in "${OWNED[@]}"; do [ -d "$WORK/$folder" ] && EXISTING+
 if [ ${#EXISTING[@]} -gt 0 ]; then "$ROOT/runs/bin/checkout-rules" "${EXISTING[@]}" > "$RUN/rules.txt" 2>&1; else : > "$RUN/rules.txt"; fi
 REQUESTS=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;t=json.load(sys.stdin);p=t.get('params') or {};print('1' if t['family']=='growth' and p.get('first') else '0')")
 python3 -I "$ROOT/checkout/runner/tests_record.py" "$RUN" "$TASK" || true  # for the visualization only (#1415)
-python3 -I "$ROOT/checkout/runner/score.py" "$RUN" "$ARM" "$MODEL" "$TASK" "$STATUS" "$BUILD" "$((END - START))" "$REQUESTS"
+python3 -I "$ROOT/checkout/runner/score.py" "$RUN" "$ARM" "$MODEL" "$TASK" "$STATUS" "$BUILD" "$((END - START))" "$REQUESTS" || exit 1
+RESULT_REPORTED=1
