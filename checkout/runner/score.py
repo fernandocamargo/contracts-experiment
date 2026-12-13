@@ -4,6 +4,145 @@
 import json, os, sys, glob, collections, re, shlex
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qualify.verdict import shell_actions, shell_commands, test_output, verdict
+
+
+BUILD_COMMANDS = ('build', 'vet', 'test', 'generate', 'check')
+
+
+def build_command(args, arm):
+    executable, rest = Path(args[0]).name, args[1:]
+    if arm in ('a', 'bp') and (executable == 'check.sh' or
+            (executable in ('sh', 'bash', 'zsh') and rest and Path(rest[0]).name == 'check.sh')):
+        return 'check'
+    if executable == 'generate' and '-slots' not in rest:
+        return 'generate'
+    if executable == 'go':
+        if rest[:1] == ['-C']:
+            rest = rest[2:]
+        if rest and rest[0] in BUILD_COMMANDS[:-1]:
+            return rest[0]
+        if rest[:1] == ['run'] and '-slots' not in rest and any(
+                re.search(r'(?:^|/)cmd/generate(?:/main\.go)?/?$', arg) for arg in rest[1:]):
+            return 'generate'
+
+
+def build_runs(run, arm):
+    if arm == 'c':
+        return None
+    agent = dict.fromkeys(BUILD_COMMANDS, 0)
+    harness = dict.fromkeys(BUILD_COMMANDS, 0)
+    events = []
+    for path in sorted(Path(run, 'agent').glob('*.jsonl')):
+        for line in lines(path, errors='replace'):
+            try: event = json.loads(line)
+            except ValueError: continue
+            if not isinstance(event, dict) or event.get('type') != 'tool_use': continue
+            part = event.get('part')
+            if not isinstance(part, dict): continue
+            state = part.get('state')
+            state = state if isinstance(state, dict) else {}
+            moment = event.get('timestamp') or (state.get('time') or {}).get('end') or len(events)
+            events.append((moment, len(events), event))
+    transcript = '\n'.join(json.dumps(event) for _, _, event in sorted(events))
+    calls = verdict(transcript, [], [], 0)['tool_calls']
+    edited = False
+    after_edit = {'build': False, 'test': False}
+    hook_reports = []
+    for call in calls:
+        if call['error']: continue
+        output, marker, report = str(call['output']).partition('[harness post-edit check]')
+        if marker and call['tool'] in ('edit', 'write', 'patch', 'apply_patch'):
+            hook_reports.append((call['input'], report.strip()))
+        if call['tool'] not in ('bash', 'shell'):
+            if call['edit']:
+                edited = True
+                after_edit = dict.fromkeys(after_edit, False)
+            continue
+        command = call['input'].get('command')
+        if not isinstance(command, str): continue
+        actions, counted = [], set()
+        for args in shell_commands(command):
+            if any(kind == 'edit' for kind, _ in shell_actions(shlex.join(args))):
+                actions.append('edit')
+            kind = build_command(args, arm)
+            if kind and (kind != 'test' or test_output(output)):
+                counted.add(kind)
+                actions.append(kind)
+                if kind == 'check':
+                    passed = 'ALL CHECKS PASSED' in output
+                    if arm == 'a' or passed or re.search(r'=== FAIL: (?:go (?:build|vet|test)|contractcheck|unfinished)', output):
+                        actions.append('build')
+                    if passed or re.search(r'=== FAIL: go test\b', output):
+                        actions.append('test')
+        for kind in counted:
+            agent[kind] += 1
+        for kind in actions:
+            if kind == 'edit':
+                edited = True
+                after_edit = dict.fromkeys(after_edit, False)
+            elif kind in after_edit and edited:
+                after_edit[kind] = True
+        if 'edit' in actions:
+            # Combined output cannot prove repeated checks on both sides of an edit.
+            last_edit = max(index for index, kind in enumerate(actions) if kind == 'edit')
+            for kind in after_edit:
+                if kind in actions[:last_edit]: after_edit[kind] = False
+
+    if arm in ('a', 'bp'):
+        loop = Path(run, 'agent', 'loop-events.ndjson')
+        seen = set()
+        if loop.exists():
+            for line in lines(loop, errors='replace'):
+                try: event = json.loads(line)
+                except ValueError: continue
+                if not isinstance(event, dict) or event.get('event') != 'check_finish': continue
+                identity = (event.get('round'), event.get('log'), event.get('ts_ms'))
+                if identity not in seen:
+                    harness['check'] += 1
+                    seen.add(identity)
+        else:
+            if Path(run, 'agent', 'check.log').exists():
+                # An overwritten log alone cannot give the number of executions.
+                harness['check'] = None
+            if arm == 'a':
+                try: footer = Path(run, 'agent.out').read_text(encoding='utf-8', errors='replace')
+                except OSError: footer = ''
+                passed = re.search(r'(?m)^\[way-a\] Checks passed after Phase 1 \+ (\d+) repair round\(s\)', footer)
+                exhausted = re.search(r'(?m)^\[way-a\] Exhausted (\d+) repair rounds\.', footer)
+                if passed and re.search(r'(?m)^\[way-a\] Run complete ', footer):
+                    harness['check'] = int(passed[1]) + 2  # Each loop attempt, then the final check.
+                elif exhausted:
+                    harness['check'] = int(exhausted[1]) + 1
+
+        hooks = Path(run, 'agent', 'hook-events.ndjson')
+        if hooks.exists():
+            for line in lines(hooks, errors='replace'):
+                try: event = json.loads(line)
+                except ValueError: continue
+                if not isinstance(event, dict): continue
+                for step in event.get('steps', []):
+                    for args in shell_commands(step.get('name', '')):
+                        kind = build_command(args, arm)
+                        if kind: harness[kind] += 1
+        else:
+            for given, report in hook_reports:
+                paths = [given.get('path', ''), given.get('filePath', '')]
+                paths += re.findall(r'(?m)^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$',
+                                    given.get('patchText', '') or given.get('patch', ''))
+                tests = any(str(path).endswith('_test.go') for path in paths)
+                if arm == 'a':
+                    harness['test' if tests or report.startswith('go test ') else 'build'] += 1
+                else:
+                    harness['generate'] += 1
+                    if re.match(r'go generate .* FAILED:', report): continue
+                    harness['build'] += 1
+                    if tests and not re.match(r'go build .* FAILED:', report):
+                        harness['test'] += 1
+    return {'agent': agent, 'harness': harness, 'edited': edited,
+            'build_after_last_edit': after_edit['build'], 'test_after_last_edit': after_edit['test']}
+
 
 def lines(path, errors='strict'):
     with open(path, encoding='utf-8', errors=errors) as source:
@@ -113,15 +252,15 @@ def training_gap(run):
 
 
 def measures(run, arm):
+    result = {'build_runs': build_runs(run, arm)}
     if arm in ('b', 'bp'):
-        return {'training_gap': training_gap(run)}
+        result['training_gap'] = training_gap(run)
     if arm == 'c':
         try: driver = json.loads(Path(run, 'agent', 'summary.json').read_text(encoding='utf-8'))
         except (OSError, ValueError): driver = {}
-        result = {key: driver[key] for key in ('calls', 'failed_answers', 'edit_errors', 'unassigned_share', 'variant') if key in driver}
+        result.update({key: driver[key] for key in ('calls', 'failed_answers', 'edit_errors', 'unassigned_share', 'variant') if key in driver})
         result.update(repeated_helpers=driver.get('repeated_helpers'), driver_status=driver.get('status'))
-        return result
-    return {}
+    return result
 
 
 def main(expected=None):
