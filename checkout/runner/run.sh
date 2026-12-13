@@ -83,7 +83,7 @@ import json, sys
 from pathlib import Path
 path, arm, source, steps = sys.argv[1:5]
 sys.path.insert(0, str(Path(source).resolve().parents[3] / 'checkout/runner'))
-from model_settings import opencode_models
+from model_settings import DENIED_TOOLS, opencode_models
 plain = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'arms/a/harness/**', 'opencode.json')
 factory = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'checkout/arms/b/factory/**',
            'checkout/arms/b/cmd/**', 'checkout/arms/b/REFERENCE.md', '**/zz_generated.go',
@@ -121,7 +121,7 @@ if arm == 'bp':
     # Way B+ loads its AGENTS.md as way A does, and its own harness is protected too.
     config["instructions"] = ["AGENTS.md"]
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
-config["permission"].update(dict.fromkeys(("execute", "webfetch", "websearch", "subagent"), "deny"))
+config["permission"].update(dict.fromkeys(DENIED_TOOLS, "deny"))
 if arm in ('0', 'b'):
     # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
     config["agents"] = {"build": {"steps": int(steps)}}  # OpenCode 2.4's key, as in ways A and B+ (the V1 key `agent` also held, #1476)

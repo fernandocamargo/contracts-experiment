@@ -16,3 +16,8 @@ def opencode_models():
             model["options"] = copy.deepcopy(settings["opencode_options"])
         models[alias] = model
     return models
+
+
+# OpenCode 2.4 tools that no way may use (#1493): the runner and the qualification harness both deny them,
+# so that a model qualifies under the tool set it meets in the experiment (#1499).
+DENIED_TOOLS = ("execute", "webfetch", "websearch", "subagent")

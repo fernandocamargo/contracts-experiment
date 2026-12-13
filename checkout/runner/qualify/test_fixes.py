@@ -246,3 +246,13 @@ class GateFixTests(unittest.TestCase):
             self.assertTrue(summarize(runs, {"pass": True}, {"pass": True}, {}, calibration_file=path)["pass"])
             path.write_text(json.dumps({"test_run_threshold": .65}))
             self.assertFalse(summarize(runs, {"pass": True}, {"pass": True}, {}, calibration_file=path)["pass"])
+
+
+class ToolParityTests(unittest.TestCase):
+    def test_qualification_denies_the_runner_s_tools(self):
+        from model_settings import DENIED_TOOLS
+        from qualify.run import opencode_settings
+        permission = opencode_settings("qwen3:14b", 250)["permission"]
+        self.assertEqual(set(DENIED_TOOLS), {"execute", "webfetch", "websearch", "subagent"})
+        for tool in DENIED_TOOLS:
+            self.assertEqual(permission.get(tool), "deny", tool)

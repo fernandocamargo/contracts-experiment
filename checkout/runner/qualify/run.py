@@ -16,7 +16,7 @@ import time
 
 from qualify.common import HERE, ROOT, candidate, fresh_output, pod_only, write_json
 from qualify.verdict import verdict
-from model_settings import opencode_models
+from model_settings import DENIED_TOOLS, opencode_models
 
 
 def opencode_settings(model, steps):
@@ -27,6 +27,7 @@ def opencode_settings(model, steps):
                "**/feature.json", "opencode.json"]
     permission = {kind: {"*": "allow", **dict.fromkeys(guarded, "deny")} for kind in ("edit", "write")}
     permission["external_directory"] = "deny"
+    permission.update(dict.fromkeys(DENIED_TOOLS, "deny"))
     permission["bash"] = {"*": "allow", "git push*": "deny", "curl *": "deny", "wget *": "deny", "rm -rf /*": "deny"}
     for path in ("checkout/platform", "checkout/TEAM-RULES.md", "checkout/arms/b/factory",
                  "checkout/arms/b/cmd", "checkout/arms/b/plus", "zz_generated.go", "feature.json"):
