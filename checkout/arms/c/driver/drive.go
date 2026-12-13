@@ -87,6 +87,11 @@ func (r *run) input(folder Folder, slots []Slot, declare bool) (Document, error)
 	if r.config.Variant != "C-bare" {
 		fields["reference"] = reference(folder, slots)
 	}
+	if r.config.Variant == "C-prose" {
+		if text := skill(folder); text != "" {
+			fields["skill"] = text
+		}
+	}
 	job := FillJob(slots)
 	if declare {
 		job = DeclareJob
@@ -433,7 +438,7 @@ func (r *run) repair(ctx context.Context) ([]Finding, error) {
 }
 
 func Drive(ctx context.Context, config Config) (summary Summary, err error) {
-	if config.Variant != "" && config.Variant != "C-bare" && config.Variant != "C-text" && config.Variant != "C-whole" && config.Variant != "null" && config.Variant != "perfect" {
+	if config.Variant != "" && config.Variant != "C-bare" && config.Variant != "C-prose" && config.Variant != "C-text" && config.Variant != "C-whole" && config.Variant != "null" && config.Variant != "perfect" {
 		return summary, fmt.Errorf("unknown VARIANT %q", config.Variant)
 	}
 	if config.Variant == "perfect" {

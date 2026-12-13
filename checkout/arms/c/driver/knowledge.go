@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-//go:embed data
+//go:embed data skills
 var knowledge embed.FS
 
 // Inclusive line ranges in the frozen reference, shared by every stage.
@@ -22,6 +22,17 @@ var exampleTable = map[string]string{
 	"saga": "place-order", "consumer": "payment-events", "projection": "customer-orders",
 	"apply": "change-address", "claim": "hold-seats", "process": "import-catalogue",
 	"optional": "show-product", "view": "list-customer-orders", "steps": "capture-payment",
+}
+
+func skill(folder Folder) string {
+	name := map[string]string{
+		"http": "http-features", "saga": "sagas", "consumer": "consumers", "projection": "projections",
+	}[folder.Kind]
+	if name == "" {
+		return ""
+	}
+	raw, _ := knowledge.ReadFile("skills/" + name + "/SKILL.md")
+	return string(raw)
 }
 
 func reference(folder Folder, slots []Slot) string {
