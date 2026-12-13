@@ -7,7 +7,7 @@ A digest of `checkout/arms/b/REFERENCE.md` Part 3. The full text is there. The e
 
 ## Do it in this order
 
-1. Read `feature.json`. Each step `x` needs `StepX`, and `UndoX` when it has `"undo": true`.
+1. Read `feature.json`. Each step needs `Step<Name>`, and `Undo<Name>` when it has `"undo": true`.
 2. Open the feature's `contracts.go`. The build wrote every function you must fill in.
 3. Write `Validate`, `Authorize` (no resource) and `Same` as for an HTTP feature.
 4. Write `Begin`, each step, each undo, and `Finish`. Copy the shape of `place-order`.

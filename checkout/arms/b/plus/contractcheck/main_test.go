@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -83,26 +84,95 @@ func TestTheExamplesPass(test *testing.T) {
 	}
 }
 
-// Way B+'s skills are parts of REFERENCE.md, word for word: no skill may teach what the reference does not.
-func TestTheSkillsAreTheReferencesParts(test *testing.T) {
+// No skill may teach what the reference does not. Since 1047f66 the skills are
+// digests, so check their vocabulary and sources rather than word-for-word text.
+func TestTheSkillsAreDigestsOfTheReference(test *testing.T) {
+	const root = "../../../../.."
+	const features = "checkout/arms/b/features"
 	reference, err := os.ReadFile("../../REFERENCE.md")
 	if err != nil {
 		test.Fatal(err)
 	}
-	skills, _ := filepath.Glob("../.opencode/skills/*/SKILL.md")
+	skills, err := filepath.Glob("../.opencode/skills/*/SKILL.md")
+	if err != nil {
+		test.Fatal(err)
+	}
 	if len(skills) != 5 {
 		test.Fatalf("%d skills, want 5", len(skills))
 	}
-	for _, path := range skills {
-		raw, _ := os.ReadFile(path)
-		text := string(raw)
-		start := strings.Index(text, "## Part ")
-		if start < 0 {
-			test.Errorf("%s holds no part of the reference", path)
-			continue
-		}
-		if body := strings.TrimSpace(text[start:]); !strings.Contains(string(reference), body) {
-			test.Errorf("%s differs from the reference's part", path)
-		}
+	code := regexp.MustCompile("`([^`]+)`")
+	part := regexp.MustCompile(`\bPart ([1-9][0-9]*)\b`)
+	examples := map[string]bool{}
+	for _, match := range regexp.MustCompile("(?m)^\\| `([a-z]+(?:-[a-z]+)+)` \\|").FindAllStringSubmatch(string(reference), -1) {
+		examples[match[1]] = true
 	}
+	for _, path := range skills {
+		test.Run(filepath.Base(filepath.Dir(path)), func(test *testing.T) {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				test.Fatal(err)
+			}
+			text := string(raw)
+			parts := part.FindAllStringSubmatch(text, -1)
+			if len(parts) == 0 {
+				test.Errorf("%s names no Part n of the reference", path)
+			}
+			for _, match := range parts {
+				heading := regexp.MustCompile(`(?m)^## Part ` + match[1] + `\. `)
+				if !heading.Match(reference) {
+					test.Errorf("%s names %s, which has no heading in REFERENCE.md", path, match[0])
+				}
+			}
+			sources := string(reference)
+			paths := map[string]bool{}
+			for index, line := range strings.Split(text, "\n") {
+				for _, match := range code.FindAllStringSubmatch(line, -1) {
+					name := match[1]
+					candidate := strings.TrimPrefix(name, "./")
+					if examples[name] {
+						candidate = filepath.Join(features, name)
+					} else if !strings.Contains(name, "/") {
+						if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+							paths[name] = true
+						}
+						continue
+					}
+					if !filepath.IsLocal(candidate) {
+						test.Errorf("%s:%d: path %q is not within the repository", path, index+1, name)
+						continue
+					}
+					info, err := os.Stat(filepath.Join(root, candidate))
+					if err != nil {
+						test.Errorf("%s:%d: path %q: %v", path, index+1, name, err)
+						continue
+					}
+					paths[name] = true
+					if info.IsDir() && strings.HasPrefix(candidate, features+"/") && strings.TrimSuffix(candidate, "/") != features {
+						for _, file := range []string{"contracts.go", "feature.json"} {
+							example, err := os.ReadFile(filepath.Join(root, candidate, file))
+							if err != nil {
+								test.Fatal(err)
+							}
+							sources += "\n" + string(example)
+						}
+					}
+				}
+			}
+			for index, line := range strings.Split(text, "\n") {
+				for _, match := range code.FindAllStringSubmatch(line, -1) {
+					name := match[1]
+					if !paths[name] && !skillNameIn(sources, name) {
+						test.Errorf("%s:%d: name %q is absent from REFERENCE.md and this skill's examples", path, index+1, name)
+					}
+				}
+			}
+		})
+	}
+}
+
+func skillNameIn(source, name string) bool {
+	pattern := regexp.QuoteMeta(name)
+	placeholder := regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_]*>`)
+	pattern = placeholder.ReplaceAllString(pattern, `(?:<[A-Za-z][A-Za-z0-9_]*>|[A-Za-z][A-Za-z0-9_]*)`)
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_])` + pattern + `($|[^A-Za-z0-9_])`).MatchString(source)
 }
