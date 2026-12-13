@@ -14,7 +14,12 @@ from jsonschema import Draft202012Validator
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 CANDIDATES = {
-    "qwen3:32b": ("qwen3:32b-64k", 65536, None),
+    # Round 2 order: 19.4%, 23.2%, 27.4%, then unreported (sources in the round-2 build report).
+    "qwen2.5-coder:14b": ("qwen2.5-coder:14b-32k", 32768, None),
+    "qwen3:32b": ("qwen3:32b-nothink-32k", 32768, False),
+    "qwen3:14b": ("qwen3:14b-nothink-32k", 32768, False),
+    "mistral-small3.2:24b": ("mistral-small3.2:24b-32k", 32768, None),
+    # Retained for round-1 records and format probes, outside the round-2 shortlist.
     "gpt-oss:20b": ("gpt-oss:20b-low-64k", 65536, "low"),
     "rnj-1:8b": ("rnj-1:8b-32k", 32768, None),
     # Not a candidate: the experiment's middle model, here only so that the format probe (spec 9, step 2) covers it.

@@ -19,7 +19,7 @@ from qualify.verdict import verdict
 
 
 def opencode_settings(model, steps):
-    _, alias, context, _ = candidate(model)
+    _, alias, context, think = candidate(model)
     shared = json.loads((ROOT / "arms/a/harness/opencode.json").read_text())
     guarded = ["checkout/platform/**", "checkout/TEAM-RULES.md", "checkout/arms/b/factory/**",
                "checkout/arms/b/cmd/**", "checkout/arms/b/REFERENCE.md", "**/zz_generated.go",
@@ -35,6 +35,8 @@ def opencode_settings(model, steps):
     provider = shared["provider"]
     provider["ollama"]["models"][alias] = {"name": alias, "tool_call": True,
                                           "limit": {"context": context, "output": 8192}}
+    if think is False:
+        provider["ollama"]["models"][alias]["options"] = {"reasoningEffort": "none"}
     return {"$schema": "https://opencode.ai/config.json", "lsp": False, "mcp": {},
             "permission": permission, "agents": {"build": {"steps": steps}}, "provider": provider,
             "experimental": {"full_codemode": False, "codemode_vm": False,

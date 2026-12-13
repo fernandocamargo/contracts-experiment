@@ -63,7 +63,12 @@ if [ "$MODELS" != none ]; then
       gpt-oss:20b)
         ollama create gpt-oss:20b-64k -f "$ROOT/checkout/runner/models/gpt-oss-20b-64k.Modelfile"
         ollama create gpt-oss:20b-low-64k -f "$ROOT/checkout/runner/models/gpt-oss-20b-low-64k.Modelfile" ;;
-      qwen3:32b) ollama create qwen3:32b-64k -f "$ROOT/checkout/runner/models/qwen3-32b-64k.Modelfile" ;;
+      qwen3:32b)
+        ollama create qwen3:32b-64k -f "$ROOT/checkout/runner/models/qwen3-32b-64k.Modelfile"
+        ollama create qwen3:32b-nothink-32k -f "$ROOT/checkout/runner/models/qwen3-32b-nothink-32k.Modelfile" ;;
+      qwen3:14b) ollama create qwen3:14b-nothink-32k -f "$ROOT/checkout/runner/models/qwen3-14b-nothink-32k.Modelfile" ;;
+      qwen2.5-coder:14b) ollama create qwen2.5-coder:14b-32k -f "$ROOT/checkout/runner/models/qwen2.5-coder-14b-32k.Modelfile" ;;
+      mistral-small3.2:24b) ollama create mistral-small3.2:24b-32k -f "$ROOT/checkout/runner/models/mistral-small3.2-24b-32k.Modelfile" ;;
       rnj-1:8b) ollama create rnj-1:8b-32k -f "$ROOT/checkout/runner/models/rnj-1-8b-32k.Modelfile" ;;
       devstral:24b) ollama create devstral:24b-64k -f "$ROOT/checkout/runner/models/devstral-24b-64k.Modelfile" ;;
       llama3.1:8b) ollama create llama3.1:8b-32k -f "$ROOT/checkout/runner/models/llama3.1-8b-32k.Modelfile" ;;

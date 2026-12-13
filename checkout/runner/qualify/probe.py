@@ -24,7 +24,7 @@ def reasoning_modes(model, show):
     base, _, _, _ = candidate(model)
     if base == "gpt-oss:20b":
         return [("low", "low"), ("high", "high")]
-    if base == "qwen3:32b" or "thinking" in show.get("capabilities", []):
+    if base in ("qwen3:32b", "qwen3:14b") or "thinking" in show.get("capabilities", []):
         return [("off", False), ("on", True)]
     return [("default", None)]
 

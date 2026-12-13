@@ -3,13 +3,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from jsonschema import Draft202012Validator
-from qualify.common import HERE, ROOT, answer_record, candidate, chat_request, fill_schema
+from qualify.common import CANDIDATES, HERE, ROOT, answer_record, candidate, chat_request, fill_schema
 from qualify.gate import gpu_verdict, summarize
 from qualify.json import run as json_run
 from qualify.probe import cases, reasoning_modes, summarize as probe_summary
@@ -166,7 +167,7 @@ class JSONTests(unittest.TestCase):
         self.assertEqual(request["think"], "low")
         self.assertEqual(request["options"], {"num_ctx": 65536, "num_predict": 8192})
         self.assertEqual(chat_request("gpt-oss:20b", "input", {}, "high")["think"], "high")
-        self.assertEqual(candidate("ollama/qwen3:32b-64k")[1], "qwen3:32b-64k")
+        self.assertEqual(candidate("ollama/qwen3:32b-nothink-32k")[1], "qwen3:32b-nothink-32k")
 
     def test_records_schema_errors_truncation_and_transport_failure(self):
         request = {"format": {"type": "object", "required": ["value"]}}
@@ -204,10 +205,55 @@ class ProbeTests(unittest.TestCase):
     def test_reasoning_modes(self):
         self.assertEqual(reasoning_modes("gpt-oss:20b", {}), [("low", "low"), ("high", "high")])
         self.assertEqual(reasoning_modes("qwen3:32b", {}), [("off", False), ("on", True)])
+        self.assertEqual(reasoning_modes("qwen3:14b", {}), [("off", False), ("on", True)])
         self.assertEqual(reasoning_modes("rnj-1:8b", {}), [("default", None)])
 
 
 class GateTests(unittest.TestCase):
+    def test_round_two_modelfiles_and_setup_match_candidates(self):
+        expected = [
+            ("qwen2.5-coder:14b", "qwen2.5-coder:14b-32k", None),
+            ("qwen3:32b", "qwen3:32b-nothink-32k", False),
+            ("qwen3:14b", "qwen3:14b-nothink-32k", False),
+            ("mistral-small3.2:24b", "mistral-small3.2:24b-32k", None),
+        ]
+        self.assertEqual(list(CANDIDATES)[:4], [base for base, _, _ in expected])
+        setup = (ROOT / "checkout/runner/linux/setup.sh").read_text()
+        cases = setup.split('case "$model" in\n', 1)[1].split("    esac", 1)[0]
+        # Execute only the case statement, with a recorder replacing every Ollama call.
+        script = 'ollama() { printf "%s\\n" "$*"; }\nROOT=$1\nmodel=$2\ncase "$model" in\n' + cases + "esac\n"
+        for base, alias, think in expected:
+            with self.subTest(model=base):
+                self.assertEqual(CANDIDATES[base], (alias, 32768, think))
+                self.assertEqual(candidate("ollama/" + alias), (base, alias, 32768, think))
+                modelfile = ROOT / "checkout/runner/models" / (alias.replace(":", "-") + ".Modelfile")
+                # These files deliberately use only literal, single-line Modelfile instructions.
+                commands = [tokens for line in modelfile.read_text().splitlines()
+                            if (tokens := shlex.split(line, comments=True))]
+                wanted = [["FROM", base], ["PARAMETER", "num_ctx", "32768"]]
+                if think is False:
+                    wanted.append(["SYSTEM", "/no_think"])
+                self.assertEqual(commands, wanted)
+                output = subprocess.check_output(["bash", "-eu", "-c", script, "setup-cases", str(ROOT), base], text=True)
+                self.assertIn(f"create {alias} -f {modelfile}", output.splitlines())
+
+    def test_round_two_thinking_off_reaches_both_request_paths(self):
+        for base in ("qwen3:32b", "qwen3:14b"):
+            with self.subTest(model=base):
+                _, alias, _, _ = candidate(base)
+                model = opencode_settings(base, 250)["provider"]["ollama"]["models"][alias]
+                self.assertEqual(model["options"], {"reasoningEffort": "none"})
+                self.assertEqual(model["limit"], {"context": 32768, "output": 8192})
+                request = chat_request(base, "input", {})
+                self.assertIs(request["think"], False)
+                self.assertEqual(request["options"], {"num_ctx": 32768, "num_predict": 8192})
+                self.assertIs(chat_request(base, "input", {}, True)["think"], True)
+        for base in ("qwen2.5-coder:14b", "mistral-small3.2:24b"):
+            with self.subTest(model=base):
+                alias = candidate(base)[1]
+                self.assertNotIn("think", chat_request(base, "input", {}))
+                self.assertNotIn("options", opencode_settings(base, 250)["provider"]["ollama"]["models"][alias])
+
     def test_pinned_cli_version_output(self):
         for version in ("opencode v2.4.0\n", "2.4.0\n"):
             with patch("qualify.run.subprocess.check_output", side_effect=[version, "go version go1.27.5 linux/amd64\n"]):

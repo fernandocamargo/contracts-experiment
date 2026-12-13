@@ -18,13 +18,30 @@ accepted):
 
 | Base candidate | Alias | Context | Reasoning |
 |---|---|---:|---|
-| `qwen3:32b` | `qwen3:32b-64k` | 65536 | Model default |
-| `gpt-oss:20b` | `gpt-oss:20b-low-64k` | 65536 | Low |
-| `rnj-1:8b` | `rnj-1:8b-32k` | 32768 | Model default |
+| `qwen2.5-coder:14b` | `qwen2.5-coder:14b-32k` | 32768 | None |
+| `qwen3:32b` | `qwen3:32b-nothink-32k` | 32768 | Off |
+| `qwen3:14b` | `qwen3:14b-nothink-32k` | 32768 | Off |
+| `mistral-small3.2:24b` | `mistral-small3.2:24b-32k` | 32768 | None |
 
-`MODELS='qwen3:32b gpt-oss:20b rnj-1:8b'` selects these bases in `linux/setup.sh`
-or `linux/push.sh`. Setting up `gpt-oss:20b` creates both the existing 64K alias and
-the qualification low-reasoning alias. The latter preserves the published template
+This is the round-2 order: public SWE-bench Verified scores of 19.4%, 23.2%,
+27.4%, then no measured score found. These scores use different scaffolds and
+do not measure the quantized, thinking-off aliases. Sources, fit estimates and
+limitations are in `BUILD-REPORT-qualification-round-2.md` at the repository root.
+
+`MODELS='qwen2.5-coder:14b qwen3:32b qwen3:14b mistral-small3.2:24b'` selects
+these bases in `linux/setup.sh` or `linux/push.sh`. Run `candidate.sh` for each
+base in table order, stopping at the first gate pass. Qwen's Modelfiles include
+the documented soft default `SYSTEM /no_think`; native qualification requests
+pin `think: false`, and OpenCode's per-model `options.reasoningEffort: "none"`
+sends `reasoning_effort: "none"` through the OpenAI-compatible endpoint. The
+request controls are necessary because OpenCode supplies its own system prompt
+and Ollama 0.30.10 has a custom-template regression. The format probe can still
+explicitly request thinking on. The existing 64K Qwen alias is still created by
+setup for other runners, but qualification resolves the base to the new alias.
+
+`gpt-oss:20b` and `rnj-1:8b` remain available for round-1 reproduction and probes;
+they are outside the round-2 shortlist. Setting up `gpt-oss:20b` creates both the
+existing 64K alias and the qualification low-reasoning alias. The latter preserves the published template
 except for changing its default `Reasoning: medium` to `Reasoning: low`; explicit
 native requests still use `think: "low"`. The format probe can override it to high.
 Sources and template digest are in `BUILD-REPORT-qualification.md`.
