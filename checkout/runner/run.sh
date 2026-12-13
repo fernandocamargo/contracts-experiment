@@ -44,6 +44,15 @@ mkdir -p "$WORK" "$AGENT_DIR" "$AGENT_HOME" "$SHARED_GO/gopath" "$SHARED_GO/goca
 RESULT_REPORTED=0
 cleanup_auth() {
   [ "$FRONTIER" = 1 ] || return 0
+  # A provider can rotate its sign-in during a run (ChatGPT refreshes its token, and the old one stops working).
+  # Write back the credentials that the run refreshed, and nothing else of the run's database (#1541).
+  local copy="$AGENT_HOME/.local/share/opencode/opencode.db"
+  if [ -f "$copy" ] && [ -f "$FRONTIER_AUTH/home/.local/share/opencode/opencode.db" ]; then
+    sqlite3 "$FRONTIER_AUTH/home/.local/share/opencode/opencode.db" "ATTACH DATABASE '${copy//\'/\'\'}' AS run;
+      INSERT OR REPLACE INTO main.credential SELECT * FROM run.credential AS r
+      WHERE r.time_updated > COALESCE((SELECT m.time_updated FROM main.credential AS m WHERE m.id = r.id), 0);" \
+      > /dev/null 2>&1 || { echo "frontier sign-in write-back failed" >&2; return 1; }
+  fi
   rm -rf -- "$AGENT_HOME/.local/share/opencode" || return 1
   if [ "$CLAUDE" = 1 ]; then rm -rf -- "$FRONTIER_AUTH/claude/projects"; fi
 }
