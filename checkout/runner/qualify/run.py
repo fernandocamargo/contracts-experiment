@@ -106,7 +106,8 @@ def run(model, exercise, out):
     home.mkdir()
     write_json(work / "opencode.json", opencode_settings(model, steps))
     shutil.copy2(work / "opencode.json", out / "opencode.json")
-    prompt = (work / "prompt.md").read_text() + (
+    # The same opening as the experiment's prompts (run.sh: "You work in a Go service."), #1499.
+    prompt = "You work in a Go repository. Solve this exercise.\n\n" + (work / "prompt.md").read_text() + (
         "\nWork with your tools now: read the files you need, edit the code, and run the tests. "
         "Do not stop to describe a plan. Do not stop until go test ./... passes.\n")
     (out / "spec.md").write_text(prompt)

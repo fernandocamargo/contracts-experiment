@@ -99,7 +99,13 @@ def run(model, calibrate=False, calibration_file=CALIBRATION_FILE):
     if len(entries) != 20:
         raise ValueError("exactly 20 exercises required")
     (out / "exercises").mkdir()
-    invalid = 0
+    invalid = untested = 0
+    floors = {}
+    if not calibrate and Path(calibration_file).exists():
+        known = json.loads(Path(calibration_file).read_text())
+        if known.get("read_edit_threshold") is not None and known.get("test_run_threshold") is not None:
+            floors = {"read_edit": int(known["read_edit_threshold"]),
+                      "test_runs": round(known["test_run_threshold"] * 20)}
     for entry in entries:
         exercise = entry["exercise"]
         print(f"{alias}: {exercise}", flush=True)
@@ -116,9 +122,14 @@ def run(model, calibrate=False, calibration_file=CALIBRATION_FILE):
         write_json(exercise_out / "verdict.json", record)
         records.append(record)
         invalid += not record["read_edit_valid"]
-        stop = not calibrate and invalid >= 2 and len(records) < len(entries)
+        untested += not record["tested_after_edit"]
+        # The exact early stop (#1499): stop only when the floor can no longer be reached. With no calibrated floor,
+        # every exercise runs.
+        left = len(entries) - len(records)
+        stop = bool(floors) and left > 0 and (
+            len(records) - invalid + left < floors["read_edit"] or len(records) - untested + left < floors["test_runs"])
         if stop:
-            summary["stop_reason"] = "2 runs were not read_edit_valid"
+            summary["stop_reason"] = "the calibrated floor can no longer be reached"
         write_json(out / "summary.json", summary)
         if stop:
             break

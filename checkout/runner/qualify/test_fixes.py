@@ -167,11 +167,11 @@ class CandidateFixTests(unittest.TestCase):
                                           calibrate=calibrate, calibration_file=calibration)
         return result, order, calibration
 
-    def test_two_read_edit_failures_stop_in_code_after_preflight(self):
+    def test_no_calibrated_floor_means_no_early_stop(self):
         result, order, _ = self.measure([{"read_edit_valid": False}] * 20)
-        self.assertEqual(order, ["metadata", "warmup", "gpu", "json", "exercise", "exercise"])
-        self.assertEqual(len(result["exercises"]), 2)
-        self.assertIn("2", result["stop_reason"])
+        self.assertEqual(order[:4], ["metadata", "warmup", "gpu", "json"])
+        self.assertEqual(order.count("exercise"), 20)
+        self.assertIsNone(result["stop_reason"])
         for record in result["exercises"]:
             for key in ("seconds", "steps", "tool_calls", "errored_calls", "read_edit_valid",
                         "tested_after_edit", "solution_changed", "tests_passed", "timed_out"):
@@ -192,12 +192,21 @@ class CandidateFixTests(unittest.TestCase):
                 self.assertIn(name + " failed", result["preflight"][name]["error"])
                 self.assertFalse(result["pass"])
 
-    def test_two_nonconsecutive_read_edit_failures_stop(self):
-        records = [{"read_edit_valid": False}] + [{"read_edit_valid": True}] * 4
-        records += [{"read_edit_valid": False}] * 15
-        result, order, _ = self.measure(records)
-        self.assertEqual(order.count("exercise"), 6)
-        self.assertIsNotNone(result["stop_reason"])
+    def test_exact_stop_when_the_calibrated_floor_cannot_be_reached(self):
+        # Floors 15 of 20 (read and edit) and 5 of 20 (tests): the sixth read-and-edit failure makes 15 impossible.
+        records = [{"read_edit_valid": False, "tested_after_edit": True}] + [
+            {"read_edit_valid": True, "tested_after_edit": True}] * 4
+        records += [{"read_edit_valid": False, "tested_after_edit": True}] * 15
+        floors = {"models": {}, "read_edit_threshold": 15, "test_run_threshold": 0.25}
+        original = candidate_runner.run
+
+        def run_with_floors(model, calibrate=False, calibration_file=None):
+            Path(calibration_file).write_text(json.dumps(floors))
+            return original(model, calibrate=calibrate, calibration_file=calibration_file)
+        with patch.object(candidate_runner, "run", side_effect=run_with_floors):
+            result, order, _ = self.measure(records)
+        self.assertEqual(order.count("exercise"), 10)
+        self.assertEqual(result["stop_reason"], "the calibrated floor can no longer be reached")
 
     def test_failed_calibration_preflight_does_not_update_threshold(self):
         result, order, path = self.measure([{"read_edit_valid": False}] * 20,
@@ -253,6 +262,6 @@ class ToolParityTests(unittest.TestCase):
         from model_settings import DENIED_TOOLS
         from qualify.run import opencode_settings
         permission = opencode_settings("qwen3:14b", 250)["permission"]
-        self.assertEqual(set(DENIED_TOOLS), {"execute", "webfetch", "websearch", "subagent"})
+        self.assertEqual(set(DENIED_TOOLS), {"execute", "webfetch", "websearch", "subagent", "question"})
         for tool in DENIED_TOOLS:
             self.assertEqual(permission.get(tool), "deny", tool)
