@@ -54,6 +54,8 @@ type run struct {
 	initial  map[string]Attempt
 	pending  map[string]Finding
 	repeated *int
+	task     string
+	apis     map[string]string
 }
 
 func writeJSON(path string, value any) error {
@@ -86,6 +88,9 @@ func FillJob(slots []Slot) string {
 
 func (r *run) input(folder Folder, slots []Slot, declare bool) (Document, error) {
 	fields := map[string]any{"feature": folder.Feature, "slots": slots, "example": example(folder)}
+	if r.config.Variant == "C-repaired" && !declare {
+		fields["task"], fields["unassigned"] = r.task, r.order.Unassigned
+	}
 	if r.config.Variant != "C-bare" {
 		fields["reference"] = reference(folder, slots)
 	}
@@ -141,6 +146,16 @@ func (r *run) change(ctx context.Context, folder Folder, slots []Slot, declare b
 	input, err := r.input(folder, slots, declare)
 	if err != nil {
 		return "", err
+	}
+	if r.config.Variant == "C-repaired" {
+		if len(findings) > 0 {
+			input.Fields["task"], input.Fields["unassigned"] = r.task, r.order.Unassigned
+		}
+		api, err := r.platformAPI(ctx, folder)
+		if err != nil {
+			return "", err
+		}
+		input.Fields["api"] = api
 	}
 	stage, key := "fill", owner(folder, slots[0].Name)
 	doc := FillSchema(slots)
@@ -244,6 +259,14 @@ func (r *run) answerFinding(folder Folder, key string, err error) {
 
 func (r *run) check(ctx context.Context) ([]Finding, error) {
 	findings, err := Check(ctx, r.config.Root, r.folders)
+	if r.config.Variant == "C-repaired" {
+		for i := range findings {
+			if key := sharedTypeOwner(r.config.Root, findings[i], r.folders); key != "" {
+				findings[i].Owner = key
+				findings[i].Folder = strings.SplitN(key, "#", 2)[0]
+			}
+		}
+	}
 	for _, key := range sortedKeys(r.pending) {
 		findings = append(findings, r.pending[key])
 	}
@@ -363,6 +386,41 @@ func sameFinding(before, after []Finding) bool {
 	return false
 }
 
+func sameFindings(before, after []Finding) bool {
+	type identity struct {
+		check, code, message, file string
+		line                       int
+	}
+	set := func(findings []Finding) map[identity]bool {
+		result := map[identity]bool{}
+		for _, finding := range findings {
+			code := ""
+			if finding.Code != nil {
+				code = *finding.Code
+			}
+			file, line := "", 0
+			if finding.File != nil {
+				file = *finding.File
+			}
+			if finding.Line != nil {
+				line = *finding.Line
+			}
+			result[identity{finding.Check, code, finding.Message, file, line}] = true
+		}
+		return result
+	}
+	a, b := set(before), set(after)
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	for finding := range a {
+		if !b[finding] {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *run) repair(ctx context.Context) ([]Finding, error) {
 	findings, err := r.check(ctx)
 	if err != nil {
@@ -425,12 +483,19 @@ func (r *run) repair(ctx context.Context) ([]Finding, error) {
 			answer := answered[key]
 			answer.Findings = after[key]
 			r.attempts[key] = append(r.attempts[key], answer)
-			if sameFinding(comparison[key], after[key]) {
+			same := sameFinding(comparison[key], after[key])
+			if r.config.Variant == "C-repaired" {
+				same = sameFindings(comparison[key], after[key])
+			}
+			if same {
 				stalls[key]++
 			} else {
 				stalls[key] = 0
 			}
 			if stalls[key] >= 2 {
+				if r.config.Variant == "C-repaired" {
+					return next, fmt.Errorf("stalled: two repairs left the same findings for %s", key)
+				}
 				return next, fmt.Errorf("stalled: two repairs left the same finding for %s", key)
 			}
 		}
@@ -440,7 +505,7 @@ func (r *run) repair(ctx context.Context) ([]Finding, error) {
 }
 
 func Drive(ctx context.Context, config Config) (summary Summary, err error) {
-	if config.Variant != "" && config.Variant != "C-bare" && config.Variant != "C-prose" && config.Variant != "C-text" && config.Variant != "C-whole" && config.Variant != "null" && config.Variant != "perfect" {
+	if config.Variant != "" && config.Variant != "C-repaired" && config.Variant != "C-bare" && config.Variant != "C-prose" && config.Variant != "C-text" && config.Variant != "C-whole" && config.Variant != "null" && config.Variant != "perfect" {
 		return summary, fmt.Errorf("unknown VARIANT %q", config.Variant)
 	}
 	if config.Variant == "perfect" {
@@ -575,6 +640,9 @@ func Drive(ctx context.Context, config Config) (summary Summary, err error) {
 		return summary, err
 	}
 	r := run{config: config, model: model, folders: folders, order: order, attempts: map[string][]Attempt{}, marks: map[string]DeclarationChange{}, initial: map[string]Attempt{}, repeated: &repeatedHelpers}
+	if config.Variant == "C-repaired" {
+		r.task = string(task)
+	}
 	if config.Variant == "C-whole" {
 		err = stageError(r.whole(ctx))
 	} else {
