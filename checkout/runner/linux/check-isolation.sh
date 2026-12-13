@@ -19,5 +19,11 @@ must "can write its own cell" touch "$OWN/work/probe"
 must "can run go" go version
 must "can run opencode" opencode --version
 must "can reach ollama" curl -fsS http://127.0.0.1:11434/api/version
+if python3 -I "$ROOT/checkout/runner/test_opencode_tools.py" > /dev/null 2>&1; then
+  echo "ok    all OpenCode ways deny execute, webfetch, websearch and subagent"
+else
+  echo "FAIL  all OpenCode ways deny execute, webfetch, websearch and subagent"
+  FAIL=1
+fi
 rm -rf "$OWN" "$OTHER"
 exit $FAIL

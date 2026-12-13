@@ -100,6 +100,7 @@ if arm == 'bp':
     for kind in ("edit", "write"):
         config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
+config["permission"].update(dict.fromkeys(("execute", "webfetch", "websearch", "subagent"), "deny"))
 if arm in ('0', 'b'):
     # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
     config["agents"] = {"build": {"steps": int(steps)}}  # OpenCode 2.4's key, as in ways A and B+ (the V1 key `agent` also held, #1476)
