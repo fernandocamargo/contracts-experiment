@@ -55,19 +55,19 @@ func TestEveryFailedAnswerIsRecordedAndConsumesBudget(t *testing.T) {
 	}
 }
 
-func TestInterpreterRetriesNonQuotesWithoutFallback(t *testing.T) {
+func TestInterpreterDropsNonQuotesAndRetriesBadAnswers(t *testing.T) {
 	folder := fixtureFolder()
 	var record bytes.Buffer
 	model := Model{MaxCalls: 2, Record: &record}
 	model.Chat = func(ctx context.Context, request *api.ChatRequest, receive api.ChatResponseFunc) error {
-		quote := "invented"
-		if model.Calls == 2 {
-			quote = "task"
-			if !strings.Contains(request.Messages[0].Content, "refused") {
-				t.Fatal("missing refusal data")
-			}
+		if model.Calls == 1 {
+			return receive(api.ChatResponse{Message: api.Message{Content: "{"}})
 		}
-		answer := map[string]any{"version": 1, "folders": map[string]any{folder.Folder: map[string]any{"outcome": "ready", "declarations": []string{quote}, "slots": map[string][]string{"Steps": {}, "Transient": {}}}}}
+		if !strings.Contains(request.Messages[0].Content, "refused") {
+			t.Fatal("missing refusal data")
+		}
+		// A quote absent from the task is dropped and counted, not refused (#1520).
+		answer := map[string]any{"version": 1, "folders": map[string]any{folder.Folder: map[string]any{"outcome": "ready", "declarations": []string{"invented", "task"}, "slots": map[string][]string{"Steps": {"func Steps() error"}, "Transient": {}}}}}
 		raw, _ := json.Marshal(answer)
 		return receive(api.ChatResponse{Message: api.Message{Content: string(raw)}})
 	}
@@ -75,8 +75,11 @@ func TestInterpreterRetriesNonQuotesWithoutFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.Calls != 2 || strings.Join(order.Unassigned, "") != " remaining" {
+	if model.Calls != 2 || strings.Join(order.Unassigned, "") != " remaining" || strings.Join(order.Dropped, "|") != "invented|func Steps() error" {
 		t.Fatalf("%+v", order)
+	}
+	if section := order.Folders[folder.Folder]; strings.Join(section.Declarations, "|") != "task" || len(section.Slots["Steps"]) != 0 {
+		t.Fatalf("%+v", section)
 	}
 }
 

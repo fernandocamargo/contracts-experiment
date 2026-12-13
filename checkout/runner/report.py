@@ -35,7 +35,7 @@ def cell(summary):
         if gap.get('truncated'): extra += ' (truncated output)'
     if summary['arm'] == 'c':
         extra += f", {summary.get('calls')} calls, failures {json.dumps(summary.get('failed_answers', {}), sort_keys=True)}"
-        extra += f", repeated helpers {summary.get('repeated_helpers')}, status {summary.get('driver_status')}"
+        extra += f", repeated helpers {summary.get('repeated_helpers')}, dropped quotes {summary.get('dropped_quotes')}, status {summary.get('driver_status')}"
         if summary.get('unassigned_share') is not None:
             extra += f", unassigned {summary['unassigned_share']:.1%}"
     return (f"{summary['hidden_pass']}/{summary['hidden_total']}{flag}{build}, {summary['seconds']}s, {summary['lines_added']} lines, "

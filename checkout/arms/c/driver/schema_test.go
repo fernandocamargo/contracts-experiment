@@ -40,15 +40,24 @@ func TestOrderClosesEveryDestinationAndChecksQuotes(t *testing.T) {
 		t.Fatal("wrong outcome accepted")
 	}
 	order := Order{Folders: map[string]Section{"demo": {Declarations: []string{"shape"}, Slots: map[string][]string{"Steps": {"work"}}}}, Unassigned: []string{"invented"}}
-	if err := auditOrder("shape and work remain", &order); err != nil {
-		t.Fatal(err)
+	auditOrder("shape and work remain", &order)
+	if len(order.Dropped) != 0 {
+		t.Fatalf("dropped: %q", order.Dropped)
 	}
 	if strings.Join(order.Unassigned, "") != " and  remain" {
 		t.Fatalf("unassigned: %q", order.Unassigned)
 	}
-	order.Folders["demo"] = Section{Declarations: []string{"paraphrase"}}
-	if auditOrder("shape and work remain", &order) == nil {
-		t.Fatal("non-quote accepted")
+	// A quote absent from the task is dropped and listed; the quotes beside it stay (#1520).
+	order = Order{Folders: map[string]Section{"demo": {Declarations: []string{"paraphrase", "shape"}, Slots: map[string][]string{"Steps": {"func Steps() error", "work"}}}}}
+	auditOrder("shape and work remain", &order)
+	if strings.Join(order.Dropped, "|") != "paraphrase|func Steps() error" {
+		t.Fatalf("dropped: %q", order.Dropped)
+	}
+	if section := order.Folders["demo"]; strings.Join(section.Declarations, "|") != "shape" || strings.Join(section.Slots["Steps"], "|") != "work" {
+		t.Fatalf("kept: %+v", section)
+	}
+	if strings.Join(order.Unassigned, "") != " and  remain" {
+		t.Fatalf("unassigned: %q", order.Unassigned)
 	}
 }
 

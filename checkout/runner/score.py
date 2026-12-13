@@ -259,7 +259,7 @@ def measures(run, arm):
         try: driver = json.loads(Path(run, 'agent', 'summary.json').read_text(encoding='utf-8'))
         except (OSError, ValueError): driver = {}
         result.update({key: driver[key] for key in ('calls', 'failed_answers', 'edit_errors', 'unassigned_share', 'variant') if key in driver})
-        result.update(repeated_helpers=driver.get('repeated_helpers'), driver_status=driver.get('status'))
+        result.update(repeated_helpers=driver.get('repeated_helpers'), dropped_quotes=driver.get('dropped_quotes'), driver_status=driver.get('status'))
     return result
 
 

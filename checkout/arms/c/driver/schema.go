@@ -3,7 +3,6 @@ package driver
 import (
 	"embed"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -67,6 +66,8 @@ type Order struct {
 	Version    int                `json:"version"`
 	Folders    map[string]Section `json:"folders"`
 	Unassigned []string           `json:"unassigned,omitempty"`
+	// Dropped lists the quotes absent from the task. The driver dropped them from the order and counts them.
+	Dropped []string `json:"dropped,omitempty"`
 }
 
 type Answer struct {
@@ -87,10 +88,6 @@ type TypeField struct {
 	Type string            `json:"type"`
 	Tags map[string]string `json:"tags"`
 }
-
-type QuoteError struct{ Quotes []string }
-
-func (e *QuoteError) Error() string { return fmt.Sprintf("quotes absent from task: %q", e.Quotes) }
 
 func schema(name string) map[string]any {
 	raw, err := schemas.ReadFile("schemas/" + name + ".schema.json")
@@ -188,20 +185,17 @@ func validate(doc map[string]any, value any) error {
 	return s.Validate(value)
 }
 
-func auditOrder(task string, order *Order) error {
+// auditOrder drops each quote that is absent from the task, lists it in order.Dropped, and keeps the rest of the order (#1520).
+func auditOrder(task string, order *Order) {
 	covered := make([]bool, len(task))
-	var refused []string
-	for _, name := range sortedKeys(order.Folders) {
-		section := order.Folders[name]
-		quotes := append(append([]string{}, section.Declarations...), section.Need...)
-		for _, name := range sortedKeys(section.Slots) {
-			quotes = append(quotes, section.Slots[name]...)
-		}
+	cover := func(quotes []string) []string {
+		kept := []string{}
 		for _, quote := range quotes {
 			if quote == "" || !strings.Contains(task, quote) {
-				refused = append(refused, quote)
+				order.Dropped = append(order.Dropped, quote)
 				continue
 			}
+			kept = append(kept, quote)
 			for offset := 0; offset < len(task); {
 				i := strings.Index(task[offset:], quote)
 				if i < 0 {
@@ -214,9 +208,20 @@ func auditOrder(task string, order *Order) error {
 				offset = i + 1
 			}
 		}
+		return kept
 	}
-	if len(refused) > 0 {
-		return &QuoteError{refused}
+	for _, name := range sortedKeys(order.Folders) {
+		section := order.Folders[name]
+		section.Declarations = cover(section.Declarations)
+		section.Need = cover(section.Need)
+		if section.Slots != nil {
+			slots := map[string][]string{}
+			for _, slot := range sortedKeys(section.Slots) {
+				slots[slot] = cover(section.Slots[slot])
+			}
+			section.Slots = slots
+		}
+		order.Folders[name] = section
 	}
 	order.Unassigned = []string{}
 	for i := 0; i < len(task); {
@@ -230,7 +235,6 @@ func auditOrder(task string, order *Order) error {
 		}
 		order.Unassigned = append(order.Unassigned, task[start:i])
 	}
-	return nil
 }
 
 func NullOrder(task string, folders []Folder) Order {

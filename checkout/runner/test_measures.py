@@ -159,12 +159,12 @@ class DriverMeasuresTest(unittest.TestCase):
             cell = base / 'fixture-c'
             (cell / 'agent').mkdir(parents=True)
             failures = dict(zip(('transport', 'output_limit', 'not_json', 'schema', 'go_parse', 'refused'), (1, 2, 3, 4, 5, 6)))
-            driver = {'calls': 27, 'failed_answers': failures, 'repeated_helpers': 4, 'edit_errors': 3,
+            driver = {'calls': 27, 'failed_answers': failures, 'repeated_helpers': 4, 'dropped_quotes': 2, 'edit_errors': 3,
                       'status': 'call budget exhausted | stopped', 'unassigned_share': .25, 'variant': 'C-bare'}
             (cell / 'agent/summary.json').write_text(json.dumps(driver), encoding='utf-8')
             write_events(cell, [{'failure_kind': 'schema', 'tokens': {'input': 10, 'output': 2}}], 'calls.jsonl')
             summary = score_run(cell, 'c')
-            for key in ('calls', 'failed_answers', 'repeated_helpers', 'edit_errors', 'unassigned_share', 'variant'):
+            for key in ('calls', 'failed_answers', 'repeated_helpers', 'dropped_quotes', 'edit_errors', 'unassigned_share', 'variant'):
                 self.assertEqual(summary[key], driver[key])
             self.assertEqual(summary['driver_status'], driver['status'])
             self.assertEqual(summary['tokens'], {'input': 10, 'output': 2})

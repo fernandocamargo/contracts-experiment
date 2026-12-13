@@ -101,9 +101,7 @@ func TestBareAndTextStageInputs(t *testing.T) {
 func TestNullOrderAndPerfectOrder(t *testing.T) {
 	folder := fixtureFolder()
 	order := NullOrder("complete task", []Folder{folder})
-	if err := auditOrder("complete task", &order); err != nil {
-		t.Fatal(err)
-	}
+	auditOrder("complete task", &order)
 	if len(order.Unassigned) != 0 {
 		t.Fatal("null order dropped text")
 	}
@@ -165,9 +163,10 @@ printf '%s\n' "$PERFECT_ORDER"
 	t.Setenv("OLLAMA_HOST", "http://127.0.0.1:1")
 	for _, test := range []struct {
 		name, quote, outcome, fail, wantError string
+		dropped                               int
 	}{
 		{name: "request", quote: "complete task", outcome: "request"},
-		{name: "quote audit", quote: "invented", outcome: "request", wantError: "quotes absent from task"},
+		{name: "quote audit", quote: "invented", outcome: "request", dropped: 1},
 		{name: "schema audit", quote: "complete task", outcome: "ready", wantError: "jsonschema validation failed"},
 		{name: "adapter failure", fail: "yes", wantError: "perfect order:"},
 	} {
@@ -187,7 +186,7 @@ printf '%s\n' "$PERFECT_ORDER"
 				}
 				return
 			}
-			if err != nil || summary.Calls != 0 || summary.Variant != "perfect" || summary.Status != "passed" {
+			if err != nil || summary.Calls != 0 || summary.Variant != "perfect" || summary.Status != "passed" || summary.DroppedQuotes != test.dropped {
 				t.Fatalf("%+v: %v", summary, err)
 			}
 			if _, err := os.Stat(filepath.Join(root, folder.Folder, "REQUEST.md")); err != nil {
@@ -198,7 +197,7 @@ printf '%s\n' "$PERFECT_ORDER"
 				t.Fatal(err)
 			}
 			var accepted Order
-			if err := json.Unmarshal(raw, &accepted); err != nil || len(accepted.Unassigned) != 0 || accepted.Folders[folder.Folder].Outcome != "request" {
+			if err := json.Unmarshal(raw, &accepted); err != nil || (len(accepted.Unassigned) != 0) != (test.dropped > 0) || len(accepted.Dropped) != test.dropped || accepted.Folders[folder.Folder].Outcome != "request" {
 				t.Fatalf("accepted order: %s: %v", raw, err)
 			}
 		})
