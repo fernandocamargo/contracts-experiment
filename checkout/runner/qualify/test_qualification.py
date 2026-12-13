@@ -210,18 +210,22 @@ class ProbeTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
-    def test_round_two_modelfiles_and_setup_match_candidates(self):
+    def test_small_candidate_order_modelfiles_and_setup_match_candidates(self):
         expected = [
+            ("qwen3:14b", "qwen3:14b-nothink-32k", False),
+            ("qwen3:4b-instruct-2507-q4_K_M", "qwen3:4b-instruct-2507-32k", None),
+            ("qwen2.5-coder:7b", "qwen2.5-coder:7b-32k", None),
+            ("qwen3:8b", "qwen3:8b-nothink-32k", False),
             ("qwen2.5-coder:14b", "qwen2.5-coder:14b-32k", None),
             ("qwen3:32b", "qwen3:32b-nothink-32k", False),
-            ("qwen3:14b", "qwen3:14b-nothink-32k", False),
             ("mistral-small3.2:24b", "mistral-small3.2:24b-32k", None),
         ]
-        self.assertEqual(list(CANDIDATES)[:4], [base for base, _, _ in expected])
+        self.assertEqual(list(CANDIDATES)[:len(expected)], [base for base, _, _ in expected])
         setup = (ROOT / "checkout/runner/linux/setup.sh").read_text()
-        cases = setup.split('case "$model" in\n', 1)[1].split("    esac", 1)[0]
-        # Execute only the case statement, with a recorder replacing every Ollama call.
-        script = 'ollama() { printf "%s\\n" "$*"; }\nROOT=$1\nmodel=$2\ncase "$model" in\n' + cases + "esac\n"
+        loop = 'if [ "$MODELS" != none ]; then\n' + setup.split('if [ "$MODELS" != none ]; then\n', 1)[1]
+        loop = loop.split('\n. /etc/experiment.env', 1)[0]
+        # Execute only the selection loop, with a recorder replacing every command it invokes.
+        script = 'ollama() { printf "%s\\n" "$*"; }\nROOT=$1\nMODELS=$2\n' + loop
         for base, alias, think in expected:
             with self.subTest(model=base):
                 self.assertEqual(CANDIDATES[base], (alias, 32768, think))
@@ -235,10 +239,11 @@ class GateTests(unittest.TestCase):
                     wanted.append(["SYSTEM", "/no_think"])
                 self.assertEqual(commands, wanted)
                 output = subprocess.check_output(["bash", "-eu", "-c", script, "setup-cases", str(ROOT), base], text=True)
+                self.assertEqual(output.splitlines()[0], f"pull {base}")
                 self.assertIn(f"create {alias} -f {modelfile}", output.splitlines())
 
-    def test_round_two_thinking_off_reaches_both_request_paths(self):
-        for base in ("qwen3:32b", "qwen3:14b"):
+    def test_thinking_off_reaches_both_request_paths(self):
+        for base in ("qwen3:32b", "qwen3:14b", "qwen3:8b"):
             with self.subTest(model=base):
                 _, alias, _, _ = candidate(base)
                 model = opencode_settings(base, 250)["provider"]["ollama"]["models"][alias]
@@ -248,7 +253,8 @@ class GateTests(unittest.TestCase):
                 self.assertIs(request["think"], False)
                 self.assertEqual(request["options"], {"num_ctx": 32768, "num_predict": 8192})
                 self.assertIs(chat_request(base, "input", {}, True)["think"], True)
-        for base in ("qwen2.5-coder:14b", "mistral-small3.2:24b"):
+        for base in ("qwen2.5-coder:14b", "mistral-small3.2:24b",
+                     "qwen3:4b-instruct-2507-q4_K_M", "qwen2.5-coder:7b"):
             with self.subTest(model=base):
                 alias = candidate(base)[1]
                 self.assertNotIn("think", chat_request(base, "input", {}))

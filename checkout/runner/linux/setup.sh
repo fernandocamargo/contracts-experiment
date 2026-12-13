@@ -67,6 +67,9 @@ if [ "$MODELS" != none ]; then
         ollama create qwen3:32b-64k -f "$ROOT/checkout/runner/models/qwen3-32b-64k.Modelfile"
         ollama create qwen3:32b-nothink-32k -f "$ROOT/checkout/runner/models/qwen3-32b-nothink-32k.Modelfile" ;;
       qwen3:14b) ollama create qwen3:14b-nothink-32k -f "$ROOT/checkout/runner/models/qwen3-14b-nothink-32k.Modelfile" ;;
+      qwen3:4b-instruct-2507-q4_K_M) ollama create qwen3:4b-instruct-2507-32k -f "$ROOT/checkout/runner/models/qwen3-4b-instruct-2507-32k.Modelfile" ;;
+      qwen2.5-coder:7b) ollama create qwen2.5-coder:7b-32k -f "$ROOT/checkout/runner/models/qwen2.5-coder-7b-32k.Modelfile" ;;
+      qwen3:8b) ollama create qwen3:8b-nothink-32k -f "$ROOT/checkout/runner/models/qwen3-8b-nothink-32k.Modelfile" ;;
       qwen2.5-coder:14b) ollama create qwen2.5-coder:14b-32k -f "$ROOT/checkout/runner/models/qwen2.5-coder-14b-32k.Modelfile" ;;
       mistral-small3.2:24b) ollama create mistral-small3.2:24b-32k -f "$ROOT/checkout/runner/models/mistral-small3.2-24b-32k.Modelfile" ;;
       rnj-1:8b) ollama create rnj-1:8b-32k -f "$ROOT/checkout/runner/models/rnj-1-8b-32k.Modelfile" ;;

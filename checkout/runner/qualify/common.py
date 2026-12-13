@@ -15,10 +15,14 @@ from model_settings import SETTINGS
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 CANDIDATE_ALIASES = {
-    # Round 2 order: 19.4%, 23.2%, 27.4%, then unreported (sources in the round-2 build report).
+    # Small-candidate order fixed before any run (#1548).
+    "qwen3:14b": "qwen3:14b-nothink-32k",
+    "qwen3:4b-instruct-2507-q4_K_M": "qwen3:4b-instruct-2507-32k",
+    "qwen2.5-coder:7b": "qwen2.5-coder:7b-32k",
+    "qwen3:8b": "qwen3:8b-nothink-32k",
+    # Retained for round-2 reproduction, outside the small-candidate shortlist.
     "qwen2.5-coder:14b": "qwen2.5-coder:14b-32k",
     "qwen3:32b": "qwen3:32b-nothink-32k",
-    "qwen3:14b": "qwen3:14b-nothink-32k",
     "mistral-small3.2:24b": "mistral-small3.2:24b-32k",
     # Retained for round-1 records and format probes, outside the round-2 shortlist.
     "gpt-oss:20b": "gpt-oss:20b-low-64k",

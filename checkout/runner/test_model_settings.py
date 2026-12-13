@@ -26,6 +26,7 @@ class ModelSettingsTests(unittest.TestCase):
         runner = (ROOT / "checkout/runner/run.sh").read_text()
         function = "opencode_settings() {" + runner.split("opencode_settings() {", 1)[1].split("\nPY\n}", 1)[0] + "\nPY\n}\n"
         aliases = ("gpt-oss:20b-low-64k", "qwen3:32b-nothink-32k", "qwen3:14b-nothink-32k",
+                   "qwen3:4b-instruct-2507-32k", "qwen2.5-coder:7b-32k", "qwen3:8b-nothink-32k",
                    "qwen3-coder:30b-64k")
         for arm in ("0", "a", "b", "bp", "c"):
             with self.subTest(arm=arm), tempfile.TemporaryDirectory() as temp:
