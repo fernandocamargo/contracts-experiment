@@ -16,10 +16,11 @@ import time
 
 from qualify.common import HERE, ROOT, candidate, fresh_output, pod_only, write_json
 from qualify.verdict import verdict
+from model_settings import opencode_models
 
 
 def opencode_settings(model, steps):
-    _, alias, context, think = candidate(model)
+    candidate(model)
     shared = json.loads((ROOT / "arms/a/harness/opencode.json").read_text())
     guarded = ["checkout/platform/**", "checkout/TEAM-RULES.md", "checkout/arms/b/factory/**",
                "checkout/arms/b/cmd/**", "checkout/arms/b/REFERENCE.md", "**/zz_generated.go",
@@ -33,10 +34,7 @@ def opencode_settings(model, steps):
         if path != "checkout/TEAM-RULES.md":
             permission["bash"][f"*sed -i*{path}*"] = "deny"
     provider = shared["provider"]
-    provider["ollama"]["models"][alias] = {"name": alias, "tool_call": True,
-                                          "limit": {"context": context, "output": 8192}}
-    if think is False:
-        provider["ollama"]["models"][alias]["options"] = {"reasoningEffort": "none"}
+    provider["ollama"]["models"].update(opencode_models())
     return {"$schema": "https://opencode.ai/config.json", "lsp": False, "mcp": {},
             "permission": permission, "agents": {"build": {"steps": steps}}, "provider": provider,
             "experimental": {"full_codemode": False, "codemode_vm": False,
@@ -93,7 +91,7 @@ def run(model, exercise, out):
     if entry is None:
         raise ValueError(f"unknown exercise: {exercise}")
     _, alias, _, _ = candidate(model)
-    seconds, steps = int(os.environ.get("LIMIT", 3600)), int(os.environ.get("STEPS", 250))
+    seconds, steps = int(os.environ.get("LIMIT", 900)), int(os.environ.get("STEPS", 250))
     if seconds <= 0 or steps <= 0:
         raise ValueError("positive LIMIT and STEPS required")
     write_json(out / "budget.json", {"steps": steps, "seconds": seconds})
@@ -170,7 +168,8 @@ def run(model, exercise, out):
                 test_exit = 124
         record = verdict((out / "agent/transcript.jsonl").read_text(), changed, entry["solution_files"],
                          test_exit, status, timed_out)
-        record.update(model=alias, exercise=exercise, seconds=elapsed)
+        record.update(model=alias, exercise=exercise, seconds=elapsed, step_budget=steps,
+                      limit_seconds=seconds)
         write_json(out / "verdict.json", record)
         shutil.move(str(work), out / "work")
         return record

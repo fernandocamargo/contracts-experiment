@@ -8,6 +8,8 @@ They require Ollama 0.30.10; exercise runs also require OpenCode 2.4.0 and Go 1.
 checkout/runner/qualify/run.sh qwen3:32b affine-cipher /root/one-exercise
 checkout/runner/qualify/json.py qwen3:32b /root/ten-fills
 checkout/runner/qualify/format-probe.py qwen3:32b /root/format-probe
+checkout/runner/qualify/candidate.sh --calibrate gpt-oss:20b-64k
+checkout/runner/qualify/candidate.sh --calibrate qwen3-coder:30b-64k
 checkout/runner/qualify/candidate.sh qwen3:32b
 ```
 
@@ -43,33 +45,65 @@ setup for other runners, but qualification resolves the base to the new alias.
 they are outside the round-2 shortlist. Setting up `gpt-oss:20b` creates both the
 existing 64K alias and the qualification low-reasoning alias. The latter preserves the published template
 except for changing its default `Reasoning: medium` to `Reasoning: low`; explicit
-native requests still use `think: "low"`. The format probe can override it to high.
+native requests still use `think: "low"`. OpenCode also sends
+`reasoningEffort: "low"` for this alias. The format probe can override it to high.
 Sources and template digest are in `BUILD-REPORT-qualification.md`.
 
 Each exercise starts in a fresh `agent`-owned cell and home, with no harness or
 instructions file. Its configuration uses the bare runner's provider, permissions,
-disabled code modes, 250 steps and 3600 seconds. `STEPS` and `LIMIT` override the
+disabled code modes, 250 steps and 900 seconds. `STEPS` and `LIMIT` override the
 budgets, as in the existing runner. The configuration, command and budgets are
 saved in each record. Go runs with `GOPROXY=off`, `GOSUMDB=off`, and the local
 toolchain. The runner kills the process group at the deadline, then reclaims the
 cell. Its final test uses the submitted solution with pristine public tests and
 `go.mod`; changes to tests are still visible in the diff.
 
-`verdict.json` records completed parsed `tool_use` events, file reads, edits,
-test invocations, changed solution files, agent status and the independent test
-result. Text that claims a tool call does not count. Named read/edit/write/patch
-tools and common direct shell read/edit/test commands count; a pending or denied
-tool does not. A completed Bash test invocation counts even if its tests fail.
-The saved tool inputs make the classification reviewable.
+`verdict.json` retains parsed `tool_use` events, including failed and incomplete
+calls with their errors, and counts model steps from `step_start` events.
+`read_edit_valid` requires a completed read followed by a solution-file edit and
+a real solution diff. `tested_after_edit` additionally requires a subsequent
+shell test, with recognizable Go test output. Test failures still count as test
+runs; the independent grading result is `tests_passed`. A later solution edit
+requires another test. Shell commands unwrap `sh -c` and `bash -c`; skipped
+commands and tool-like prose do not count. Combined output cannot place repeated
+tests on either side of an edit reliably, so those ambiguous calls receive no
+after-edit credit. Saved inputs and outputs make the classification reviewable.
 
-`summary.json` gives the four gate parts separately. At least 19 of 20 runs must
-have both a tool cycle and a solution-file diff. All ten fill answers must be
+The candidate records metadata, makes one short warmup request, checks GPU
+residency, and runs all ten JSON fills before starting exercises. Each preflight
+part is saved in `summary.json` as it finishes, including failures. Each exercise
+records seconds, steps, tool calls, errored calls, read/edit validity, testing
+after the edit, solution changes, grading success, and timeout status. Candidate
+mode stops immediately after two runs that are not `read_edit_valid`; missing
+only a test does not count toward the stop. The stop reason is saved.
+
+Calibration accepts only the two admitted aliases above, runs the same twenty
+exercises without early stop, and reports the `tested_after_edit` share. Both
+models' measurements are saved in `runs/checkout/qualification/calibration.json`.
+Once both have completed with successful preflight checks, the strongest model,
+`gpt-oss:20b-64k`, supplies `test_run_threshold` from its measured share. Use
+`--calibration-file <path>` on calibration and candidate calls to override this
+shared file. Failed preflight checks never update the threshold.
+
+`summary.json` gives four gate parts separately. At least 19 of 20 runs must be
+`read_edit_valid`. The `tested_after_edit` share must meet the calibration
+threshold. Without a threshold the test-run part says `not judged`, with a null
+pass; the overall result cannot pass. All ten fill answers must be
 complete and schema-valid, without retries. The GPU check requires the same alias
 at its pinned context, `100% GPU` in `ollama ps`, matching full VRAM residency in
 `/api/ps`, and one NVIDIA board exposing 45000–50000 MiB (the 48 GB class). Raw
 `ollama ps`, `/api/ps`, and `nvidia-smi` records are retained. Exercise tests are
 reported separately and do not decide the gate. Run one measurement at a time;
 `candidate.sh` takes a nonblocking candidate lock.
+
+The single settings table is `checkout/arms/c/driver/model-settings.json`. It
+holds each pinned alias's context, OpenCode output limit, provider options and
+native `think` control. Qualification and the runner read it through
+`checkout/runner/model_settings.py`; way C embeds it at build time so the same
+settings travel with the standalone binary into the cell. Null `think` and empty
+provider options leave reasoning at its existing default. Way C keeps its
+8192-token generation budget, including for aliases whose OpenCode output limit
+is smaller.
 
 The format probe pairs a request to violate each rule with a request obeying it.
 It tests const, closed properties, string/null type lists, and required fields.
@@ -88,12 +122,12 @@ one optional slot), plus the whole saga group. No experiment task is included.
 Local verification (no model):
 
 ```bash
-export GOCACHE="$PWD/.build-qual/gocache" TMPDIR="$PWD/.build-qual/tmp"
+export GOCACHE="$PWD/.build-wayc/gocache" TMPDIR="$PWD/.build-qual/tmp"
 mkdir -p "$GOCACHE" "$TMPDIR"
 python3 -m venv .build-qual/venv
 .build-qual/venv/bin/python -m pip install -r checkout/runner/qualify/requirements.txt
 QUALIFY_GO_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=checkout/runner \
-  .build-qual/venv/bin/python -m unittest qualify.test_qualification -v
+  .build-qual/venv/bin/python -m unittest discover -s checkout/runner -p 'test_*.py' -v
 bash -n checkout/runner/qualify/run.sh
 bash -n checkout/runner/qualify/candidate.sh
 bash -n checkout/runner/linux/setup.sh

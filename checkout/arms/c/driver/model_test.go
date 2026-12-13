@@ -91,3 +91,43 @@ func TestTextVariantOmitsFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRequestsUseSharedAliasSettings(t *testing.T) {
+	var table map[string]struct {
+		Context int             `json:"context"`
+		Think   json.RawMessage `json:"think"`
+	}
+	if err := json.Unmarshal(modelSettingsJSON, &table); err != nil {
+		t.Fatal(err)
+	}
+	for alias, settings := range table {
+		t.Run(alias, func(t *testing.T) {
+			model := Model{Name: alias, MaxCalls: 1, Record: &bytes.Buffer{}}
+			model.Chat = func(ctx context.Context, request *api.ChatRequest, receive api.ChatResponseFunc) error {
+				if request.Options["num_ctx"] != settings.Context || request.Options["num_predict"] != 8192 {
+					t.Fatalf("options: %+v", request.Options)
+				}
+				raw, err := json.Marshal(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var transport map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &transport); err != nil {
+					t.Fatal(err)
+				}
+				think, exists := transport["think"]
+				if string(settings.Think) == "null" {
+					if exists {
+						t.Fatalf("unexpected reasoning control: %s", think)
+					}
+				} else if !bytes.Equal(think, settings.Think) {
+					t.Fatalf("think = %s, want %s", think, settings.Think)
+				}
+				return receive(api.ChatResponse{Message: api.Message{Content: "text"}})
+			}
+			if _, err := model.call(context.Background(), "declare", "demo", Document{}, nil, true, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

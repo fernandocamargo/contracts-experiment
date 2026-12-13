@@ -1,4 +1,4 @@
 #!/bin/bash
-# Twenty exercises, ten fill calls and one residency record.
+# Preflight checks, then up to twenty exercises; --calibrate disables early stop.
 set -eu
 exec python3 "$(dirname "$0")/candidate.py" "$@"

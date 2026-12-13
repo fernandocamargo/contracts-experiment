@@ -263,13 +263,16 @@ class GateTests(unittest.TestCase):
                 check_versions()
 
     def test_19_real_cycles_pass_even_when_tests_fail(self):
-        runs = [{"tool_cycle": True, "solution_changed": True, "tests_passed": False} for _ in range(19)]
-        runs.append({"tool_cycle": False, "solution_changed": False})
-        result = summarize(runs, {"pass": True}, {"pass": True}, {})
-        self.assertTrue(result["pass"])
-        self.assertEqual(result["tests"]["passed"], 0)
-        runs[0]["solution_changed"] = False
-        self.assertFalse(summarize(runs, {"pass": True}, {"pass": True}, {})["pass"])
+        runs = [{"read_edit_valid": True, "tested_after_edit": True, "tests_passed": False} for _ in range(19)]
+        runs.append({"read_edit_valid": False, "tested_after_edit": False})
+        with tempfile.TemporaryDirectory() as temp:
+            calibration = Path(temp) / "calibration.json"
+            calibration.write_text(json.dumps({"test_run_threshold": .95}))
+            result = summarize(runs, {"pass": True}, {"pass": True}, {}, calibration_file=calibration)
+            self.assertTrue(result["pass"])
+            self.assertEqual(result["tests"]["passed"], 0)
+            runs[0]["read_edit_valid"] = False
+            self.assertFalse(summarize(runs, {"pass": True}, {"pass": True}, {}, calibration_file=calibration)["pass"])
 
     def test_gpu_requires_same_model_context_full_offload_and_single_48gb_board(self):
         alias = "qwen3:32b-64k"

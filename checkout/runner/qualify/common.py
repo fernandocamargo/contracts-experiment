@@ -10,21 +10,26 @@ import urllib.error
 import urllib.request
 
 from jsonschema import Draft202012Validator
+from model_settings import SETTINGS
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-CANDIDATES = {
+CANDIDATE_ALIASES = {
     # Round 2 order: 19.4%, 23.2%, 27.4%, then unreported (sources in the round-2 build report).
-    "qwen2.5-coder:14b": ("qwen2.5-coder:14b-32k", 32768, None),
-    "qwen3:32b": ("qwen3:32b-nothink-32k", 32768, False),
-    "qwen3:14b": ("qwen3:14b-nothink-32k", 32768, False),
-    "mistral-small3.2:24b": ("mistral-small3.2:24b-32k", 32768, None),
+    "qwen2.5-coder:14b": "qwen2.5-coder:14b-32k",
+    "qwen3:32b": "qwen3:32b-nothink-32k",
+    "qwen3:14b": "qwen3:14b-nothink-32k",
+    "mistral-small3.2:24b": "mistral-small3.2:24b-32k",
     # Retained for round-1 records and format probes, outside the round-2 shortlist.
-    "gpt-oss:20b": ("gpt-oss:20b-low-64k", 65536, "low"),
-    "rnj-1:8b": ("rnj-1:8b-32k", 32768, None),
-    # Not a candidate: the experiment's middle model, here only so that the format probe (spec 9, step 2) covers it.
-    "qwen3-coder:30b": ("qwen3-coder:30b-64k", 65536, None),
+    "gpt-oss:20b": "gpt-oss:20b-low-64k",
+    "rnj-1:8b": "rnj-1:8b-32k",
+    # The admitted middle model is available for calibration and format probes.
+    "qwen3-coder:30b": "qwen3-coder:30b-64k",
 }
+CANDIDATES = {base: (alias, SETTINGS[alias]["context"], SETTINGS[alias]["think"])
+              for base, alias in CANDIDATE_ALIASES.items()}
+CALIBRATION_MODELS = ("gpt-oss:20b-64k", "qwen3-coder:30b-64k")
+CALIBRATION_FILE = ROOT / "runs/checkout/qualification/calibration.json"
 
 
 def candidate(model):
@@ -32,6 +37,9 @@ def candidate(model):
     for base, settings in CANDIDATES.items():
         if model in (base, settings[0]):
             return base, settings[0], settings[1], settings[2]
+    if model in SETTINGS:
+        settings = SETTINGS[model]
+        return model.rsplit("-", 1)[0], model, settings["context"], settings["think"]
     raise ValueError(f"unknown qualification model: {model}")
 
 

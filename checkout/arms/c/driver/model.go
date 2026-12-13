@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,22 @@ const (
 )
 
 var ErrBudget = errors.New("model call budget exhausted")
+
+//go:embed model-settings.json
+var modelSettingsJSON []byte
+
+type modelSettings struct {
+	Context int             `json:"context"`
+	Think   *api.ThinkValue `json:"think"`
+}
+
+var settingsByAlias = func() map[string]modelSettings {
+	var settings map[string]modelSettings
+	if err := json.Unmarshal(modelSettingsJSON, &settings); err != nil {
+		panic(err)
+	}
+	return settings
+}()
 
 type failure struct {
 	kind string
@@ -117,6 +134,10 @@ func (m *Model) call(ctx context.Context, stage, owner string, input Document, d
 	}
 	stream := false
 	request := &api.ChatRequest{Model: m.Name, Messages: []api.Message{{Role: "user", Content: string(raw)}}, Stream: &stream, Format: format, Options: map[string]any{"num_predict": 8192}}
+	if settings, ok := settingsByAlias[m.Name]; ok {
+		request.Options["num_ctx"] = settings.Context
+		request.Think = settings.Think
+	}
 	start := time.Now()
 	m.Calls++
 	var response api.ChatResponse

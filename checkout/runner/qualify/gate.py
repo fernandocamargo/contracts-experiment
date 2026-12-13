@@ -1,7 +1,11 @@
 """Qualification thresholds and the two independent GPU residency observations."""
 import csv
 import io
+import json
+from pathlib import Path
 import re
+
+from qualify.common import CALIBRATION_FILE, CALIBRATION_MODELS, write_json
 
 
 def gpu_verdict(alias, context, ps_text, ps_api, smi_csv, command_ok=True):
@@ -23,15 +27,40 @@ def gpu_verdict(alias, context, ps_text, ps_api, smi_csv, command_ok=True):
             "one_48gb_gpu": one_48gb, "commands_ok": command_ok}
 
 
-def summarize(verdicts, json_summary, gpu, metadata):
-    cycles = [v for v in verdicts if v.get("tool_cycle")]
-    valid = [v for v in cycles if v.get("solution_changed")]
-    # The same set of at least 19 runs must meet both tool-cycle and real-edit rules.
-    parts = {"tool_cycles": {"count": len(cycles), "total": len(verdicts),
-                              "pass": len(verdicts) == 20 and len(cycles) >= 19},
-             "real_edits": {"count": len(valid), "total": len(verdicts),
-                            "pass": len(verdicts) == 20 and len(valid) >= 19},
+def write_calibration(alias, verdicts, path, source):
+    if alias not in CALIBRATION_MODELS or len(verdicts) != 20:
+        raise ValueError("calibration requires an admitted alias and all 20 exercises")
+    path = Path(path)
+    calibration = json.loads(path.read_text()) if path.exists() else {"models": {}}
+    count = sum(bool(v.get("tested_after_edit")) for v in verdicts)
+    calibration["models"][alias] = {"count": count, "total": 20, "share": count / 20, "source": str(source)}
+    calibration["reference_model"] = CALIBRATION_MODELS[0]
+    calibration["test_run_threshold"] = (
+        calibration["models"][CALIBRATION_MODELS[0]]["share"]
+        if all(model in calibration["models"] for model in CALIBRATION_MODELS) else None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, calibration)
+
+
+def summarize(verdicts, json_summary, gpu, metadata, calibration_file=CALIBRATION_FILE):
+    valid = sum(bool(v.get("read_edit_valid")) for v in verdicts)
+    tested = sum(bool(v.get("tested_after_edit")) for v in verdicts)
+    total = len(verdicts)
+    threshold = None
+    path = Path(calibration_file)
+    if path.exists():
+        threshold = json.loads(path.read_text()).get("test_run_threshold")
+        if threshold is not None and (isinstance(threshold, bool) or not isinstance(threshold, (float, int))
+                                      or not 0 <= threshold <= 1):
+            raise ValueError("calibration test-run threshold must be between 0 and 1")
+    share = tested / total if total else 0
+    parts = {"read_edit": {"count": valid, "total": total, "pass": total == 20 and valid >= 19},
+             "test_runs": {"count": tested, "total": total, "share": share, "threshold": threshold,
+                           "status": "not judged" if threshold is None else "judged",
+                           "pass": None if threshold is None else total == 20 and share >= threshold},
              "json": json_summary, "gpu": gpu}
-    return {"model": metadata, "gate": parts, "pass": all(p.get("pass") is True for p in parts.values()),
+    passed = False if any(p.get("pass") is False for p in parts.values()) else (
+        True if all(p.get("pass") is True for p in parts.values()) else None)
+    return {"model": metadata, "gate": parts, "pass": passed,
             "tests": {"passed": sum(v.get("tests_passed", False) for v in verdicts),
                       "total": len(verdicts), "part_of_gate": False}}

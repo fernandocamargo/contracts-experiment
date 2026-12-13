@@ -1,0 +1,13 @@
+{
+  "qwen3-coder:30b-64k": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "gpt-oss:20b-64k": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "gpt-oss:20b-low-64k": {"context": 65536, "output": 8192, "opencode_options": {"reasoningEffort": "low"}, "think": "low"},
+  "devstral:24b-64k": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "llama3.1:8b-32k": {"context": 32768, "output": 4096, "opencode_options": {}, "think": null},
+  "qwen3:32b-64k": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "rnj-1:8b-32k": {"context": 32768, "output": 8192, "opencode_options": {}, "think": null},
+  "qwen2.5-coder:14b-32k": {"context": 32768, "output": 8192, "opencode_options": {}, "think": null},
+  "qwen3:32b-nothink-32k": {"context": 32768, "output": 8192, "opencode_options": {"reasoningEffort": "none"}, "think": false},
+  "qwen3:14b-nothink-32k": {"context": 32768, "output": 8192, "opencode_options": {"reasoningEffort": "none"}, "think": false},
+  "mistral-small3.2:24b-32k": {"context": 32768, "output": 8192, "opencode_options": {}, "think": null}
+}

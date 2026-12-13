@@ -80,7 +80,10 @@ ACT="Work with your tools now: read the files you need, edit the code, and run t
 opencode_settings() { # <file|--permission-paths|--file-mode-paths> <arm>
   python3 -I - "$1" "$2" "$ROOT/arms/a/harness/opencode.json" "$STEPS" <<'PY'
 import json, sys
+from pathlib import Path
 path, arm, source, steps = sys.argv[1:5]
+sys.path.insert(0, str(Path(source).resolve().parents[3] / 'checkout/runner'))
+from model_settings import opencode_models
 plain = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'arms/a/harness/**', 'opencode.json')
 factory = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'checkout/arms/b/factory/**',
            'checkout/arms/b/cmd/**', 'checkout/arms/b/REFERENCE.md', '**/zz_generated.go',
@@ -123,13 +126,7 @@ if arm in ('0', 'b'):
     # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
     config["agents"] = {"build": {"steps": int(steps)}}  # OpenCode 2.4's key, as in ways A and B+ (the V1 key `agent` also held, #1476)
 config["provider"] = shared["provider"]
-# The experiment's local models (models.sh), the same for both arms: each alias fixes its context in the model.
-config["provider"]["ollama"]["models"].update({
-    "qwen3-coder:30b-64k": {"name": "Qwen3-Coder 30B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
-    "gpt-oss:20b-64k": {"name": "gpt-oss 20B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
-    "devstral:24b-64k": {"name": "Devstral 24B, 64K", "tool_call": True, "limit": {"context": 65536, "output": 8192}},
-    "llama3.1:8b-32k": {"name": "Llama 3.1 8B, 32K", "tool_call": True, "limit": {"context": 32768, "output": 4096}},
-})
+config["provider"]["ollama"]["models"].update(opencode_models())
 config["experimental"] = {"full_codemode": False, "codemode_vm": False, "codemode_repl": False, "codemode_agents": False}
 json.dump(config, open(path, "w"), indent=2)
 PY
