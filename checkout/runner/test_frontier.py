@@ -295,18 +295,22 @@ fi
 
 class TokenScanTests(unittest.TestCase):
     def test_all_patterns_in_nested_text_and_binary_files_without_recording_matches(self):
-        secrets = ('sk-fixture-value', 'sk-ant-fixture-value', 'AIzaFixtureValue', 'ya29.fixture-value',
+        secrets = ('sk-fixture-value-0123456789abcdef', 'sk-ant-fixture-value-0123456789abcdef', 'AIzaFixtureValue0123456789abcdef',
+                   'ya29.fixture-value-0123456789abcdef',
                    'eyJmaXh0dXJl.eyJwYXlsb2Fk.c2lnbmF0dXJl', 'Bearer ' + 'x' * 40)
         with tempfile.TemporaryDirectory() as temporary:
             run = Path(temporary)
             (run / 'agent').mkdir()
             (run / 'work/.git/objects').mkdir(parents=True)
             (run / 'agent/transcript.jsonl').write_text('\n'.join(secrets[:3]))
-            (run / 'work/.git/objects/fixture').write_bytes(b'\x00' + '\n'.join(secrets[3:]).encode() + b'\xff')
+            (run / 'work/blob.bin').write_bytes(b'\x00' + '\n'.join(secrets[3:]).encode() + b'\xff')
+            # Git's objects are compressed: a scan of their bytes finds only chance matches, so it skips them.
+            (run / 'work/.git/objects/fixture').write_bytes(b'\x00' + '\n'.join(secrets).encode() + b'\xff')
+            (run / 'agent/short.txt').write_text('sk-j and AIza1 are too short to be keys')
             (run / 'summary.json').write_text('{"arm":"b"}')
             self.assertEqual(scan(run), 6)
             report = (run / 'token-scan.txt').read_text()
-            self.assertEqual(json.loads(report), {'count': 6, 'files': ['agent/transcript.jsonl', 'work/.git/objects/fixture']})
+            self.assertEqual(json.loads(report), {'count': 6, 'files': ['agent/transcript.jsonl', 'work/blob.bin']})
             self.assertTrue(all(secret not in report for secret in secrets))
             self.assertEqual(json.loads((run / 'summary.json').read_text()), {'arm': 'b', 'token_scan': 6})
             self.assertEqual(scan(run), 6)
@@ -340,9 +344,9 @@ class SmokeAndBatchTests(RunnerFixture):
 
     def test_smoke_rejects_a_secret_and_keeps_the_record(self):
         result = subprocess.run(['bash', str(self.runner / 'smoke.sh'), MODELS[0], 'b'],
-                                env={**self.env, 'FAKE_LEAK': 'sk-fixture-leak'}, capture_output=True, text=True, timeout=15)
+                                env={**self.env, 'FAKE_LEAK': 'sk-fixture-leak-0123456789abcdef'}, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 4)
-        self.assertNotIn('sk-fixture-leak', result.stdout + result.stderr)
+        self.assertNotIn('sk-fixture-leak-0123456789abcdef', result.stdout + result.stderr)
         self.assertEqual(json.loads((self.record() / 'summary.json').read_text())['token_scan'], 1)
 
     def test_batch_does_not_retry_a_smoke_scan_failure(self):

@@ -6,7 +6,7 @@ import sys
 
 
 TOKEN = re.compile(
-    rb"(?<![A-Za-z0-9_])(?:(?:sk-ant-|sk-|AIza|ya29\.)[A-Za-z0-9_-]+"
+    rb"(?<![A-Za-z0-9_])(?:(?:sk-ant-|sk-|AIza|ya29\.)[A-Za-z0-9_-]{20,}"
     rb"|eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
     rb"|(?i:Bearer)[ \t]+[A-Za-z0-9._~+/-]{20,}=*)"
 )
@@ -17,7 +17,8 @@ def scan(run):
     report = run / 'token-scan.txt'
     count, files = 0, []
     for path in sorted(run.rglob('*')):
-        if path == report or path.is_symlink() or not path.is_file():
+        # Git's objects are compressed, so their bytes match short patterns by chance (a pilot run's work/.git did).
+        if path == report or path.is_symlink() or not path.is_file() or '.git/objects' in path.as_posix():
             continue
         matches = sum(1 for _ in TOKEN.finditer(path.read_bytes()))
         if matches:
