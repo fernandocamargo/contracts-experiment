@@ -33,8 +33,10 @@ stop_server
 python3 -m venv "$VENV"
 "$VENV/bin/python" -m pip install "vllm==$VLLM_VERSION"
 # Initial startup downloads this one repository into the persistent cache.
-(cd / && exec setsid nohup env HF_HOME=/opt/contracts-huggingface \
-  "$VENV/bin/vllm" "${SERVE_ARGS[@]}" > "$LOG" 2>&1 < /dev/null) > /dev/null 2>&1 < /dev/null &
+# vLLM's samplers build kernels at startup with ninja, which pip puts in the environment's bin.
+# The PyTorch sampler avoids that build, so startup does not depend on the image's CUDA compiler.
+(cd / && exec setsid nohup env HF_HOME=/opt/contracts-huggingface PATH="$VENV/bin:$PATH" \
+  VLLM_USE_FLASHINFER_SAMPLER=0 "$VENV/bin/vllm" "${SERVE_ARGS[@]}" > "$LOG" 2>&1 < /dev/null) > /dev/null 2>&1 < /dev/null &
 PID=$!
 echo "$PID" > "$PIDFILE"
 for _ in $(seq 1 900); do
