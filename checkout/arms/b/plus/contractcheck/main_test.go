@@ -43,7 +43,7 @@ import ("time"; "net/http")
 func Steps() { _ = time.Now(); _ = http.Client{}; go func() {}() }`, "B01,B01,B01"},
 		"a lock": {"", `package x
 func Steps(tx T) { tx.Lock("t", "k") }`, "B01"},
-		"apply writes its resource": {`{"resource": {"table": "orders", "param": "id"}}`, `package x
+		"apply writes its resource": {`{"route":"PATCH /orders/{id}", "resource": {"table": "orders", "param": "id"}}`, `package x
 func Apply(env E) { env.Tx.Put("orders", "k", 1, 0); env.Tx.Put("journal", "k", 1, 0) }`, "B02"},
 		"project reads": {"", `package x
 func Project(view V, event E) { store.Get("t", "k", nil) }`, "B03"},
@@ -68,7 +68,7 @@ func StepPay(ctx C, services S, key string, state *T) error { _, err := services
 func StepPrice(ctx C, services S, key string, state *T) error { _, err := services.Catalogue.Price(ctx, "sku"); return err }
 func Project(view V, event E) (V, error) { view.N++; return view, nil }
 func Steps(ctx C, env E) error { if err := env.Publish("t", 1); err != nil { return err }; return factory.Conflict("the order has shipped") }`
-	if got := rules(test, folder(test, `{"resource": {"table": "orders", "param": "id"}}`, code)); got != "" {
+	if got := rules(test, folder(test, `{"route":"PATCH /orders/{id}", "resource": {"table": "orders", "param": "id"}}`, code)); got != "" {
 		test.Errorf("correct contracts got findings: %s", got)
 	}
 }

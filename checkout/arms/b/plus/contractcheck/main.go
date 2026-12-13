@@ -57,12 +57,20 @@ func Check(dir string) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	stubs, err := generatedStubs(abs, folders)
+	if err != nil {
+		return nil, err
+	}
 	var findings []Finding
 	for _, folder := range folders {
 		if !folder.IsDir() {
 			continue
 		}
-		more, err := checkFolder(filepath.Join(dir, folder.Name()))
+		more, err := checkFolder(filepath.Join(dir, folder.Name()), stubs[filepath.Join(abs, folder.Name())])
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +88,7 @@ type feature struct {
 	} `json:"resource"`
 }
 
-func checkFolder(dir string) ([]Finding, error) {
+func checkFolder(dir string, slots []stubSlot) ([]Finding, error) {
 	var spec feature
 	if raw, err := os.ReadFile(filepath.Join(dir, "feature.json")); err == nil {
 		_ = json.Unmarshal(raw, &spec)
@@ -88,6 +96,10 @@ func checkFolder(dir string) ([]Finding, error) {
 	table := ""
 	if spec.Resource != nil {
 		table = spec.Resource.Table
+	}
+	stubs, err := unfinishedBodies(slots)
+	if err != nil {
+		return nil, err
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 	files := token.NewFileSet()
@@ -101,6 +113,16 @@ func checkFolder(dir string) ([]Finding, error) {
 			continue // the compiler reports it
 		}
 		findings = append(findings, checkFile(files, file, table)...)
+		for _, decl := range file.Decls {
+			function, ok := decl.(*ast.FuncDecl)
+			if !ok || function.Recv != nil || function.Body == nil {
+				continue
+			}
+			if stub, ok := stubs[function.Name.Name]; ok && bodySyntax(function.Body) == stub {
+				findings = append(findings, Finding{files.Position(function.Pos()), "B07",
+					"a contract is still a stub ('not decided yet')", "write its decision (REFERENCE.md)."})
+			}
+		}
 	}
 	return findings, nil
 }

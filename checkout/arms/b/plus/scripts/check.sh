@@ -45,8 +45,6 @@ for dir in "${FEATURES}"/*/; do
   if [[ -f "${dir}/REQUEST.md" ]]; then continue; fi
   if ! ls "${dir}"/*.go >/dev/null 2>&1; then
     UNFINISHED+="${dir}: no contracts and no REQUEST.md | FIX: write the contracts, or REQUEST.md when no contract fits (REFERENCE.md Part 6)."$'\n'
-  elif grep -l "not decided yet" "${dir}"/contracts.go >/dev/null 2>&1; then
-    UNFINISHED+="${dir}/contracts.go: a contract is still a stub ('not decided yet') | FIX: write its decision (REFERENCE.md)."$'\n'
   fi
 done
 if [[ -n "${UNFINISHED}" ]]; then

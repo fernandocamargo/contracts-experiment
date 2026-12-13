@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +141,22 @@ func TestANewFeatureGetsAStubOfEveryContract(test *testing.T) {
 	}
 	if strings.Contains(string(stub), "func Transient") {
 		test.Error("the stub holds an optional contract")
+	}
+	manifest, err := slotsManifest([]string{filepath.Join(root, "features")})
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, slot := range manifest[0].Slots {
+		if slot.Optional {
+			continue
+		}
+		function, err := format.Source([]byte("package x\n" + slot.Signature + " {\n" + slot.Stub + "\n}\n"))
+		if err != nil {
+			test.Fatal(err)
+		}
+		if !bytes.Contains(stub, bytes.TrimPrefix(function, []byte("package x\n\n"))) {
+			test.Errorf("generated %s differs from its manifest body", slot.Name)
+		}
 	}
 }
 

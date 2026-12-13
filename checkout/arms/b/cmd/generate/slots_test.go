@@ -20,11 +20,18 @@ func TestManifestIncludesOptionalSlotsWithoutReadingContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var names []string
+	var bodies []string
 	for _, slot := range got[0].Slots {
 		names = append(names, slot.Name)
+		bodies = append(bodies, slot.Stub)
 	}
 	if !reflect.DeepEqual(names, []string{"Identify", "Handle", "Poison", "Transient"}) || !got[0].Slots[2].Optional || got[0].Slots[0].Optional {
 		t.Fatalf("slots: %+v", got[0].Slots)
+	}
+	if want := []string{`return ""`, `return errors.New("not decided yet")`,
+		`return errors.Is(err, platform.ErrRejected)`,
+		`return errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)`}; !reflect.DeepEqual(bodies, want) {
+		t.Fatalf("stub bodies: %q, want %q", bodies, want)
 	}
 	if string(got[0].Feature) != `{"kind":"consumer","topic":"events"}` || got[1].Feature != nil {
 		t.Fatalf("features: %+v", got)
