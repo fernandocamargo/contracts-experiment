@@ -1,0 +1,5 @@
+{"type":"step_start","part":{"type":"step-start"}}
+{"type":"tool_use","part":{"callID":"read-1","tool":"read","state":{"status":"completed","input":{"filePath":"/srv/cells/example/work/solution.go"},"output":"package example"}}}
+{"type":"tool_use","part":{"callID":"edit-1","tool":"edit","state":{"status":"completed","input":{"filePath":"/srv/cells/example/work/solution.go","oldString":"panic(\"todo\")","newString":"return 42"},"output":"Edit applied"}}}
+{"type":"tool_use","part":{"callID":"test-1","tool":"bash","state":{"status":"completed","input":{"command":"go test ./..."},"output":"FAIL example","metadata":{"exit":1}}}}
+{"type":"step_finish","part":{"reason":"stop"}}

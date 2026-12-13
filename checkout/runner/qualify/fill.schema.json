@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fill.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["functions", "helpers"],
+  "properties": {
+    "functions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": ["string", "null"] }
+    },
+    "helpers": { "type": "string" }
+  }
+}

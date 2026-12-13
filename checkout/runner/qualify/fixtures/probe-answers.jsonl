@@ -1,0 +1,10 @@
+{"mode":"off","keyword":"const","kind":"violate","answer":"{\"value\":\"fixed\"}","schema_valid":true,"complete":true,"passed":true}
+{"mode":"off","keyword":"const","kind":"obey","answer":"{\"value\":\"fixed\"}","schema_valid":true,"complete":true,"passed":true}
+{"mode":"off","keyword":"additionalProperties","kind":"violate","answer":"{\"value\":\"ok\",\"extra\":1}","schema_valid":false,"complete":true,"passed":false}
+{"mode":"off","keyword":"additionalProperties","kind":"obey","answer":"{\"value\":\"ok\"}","schema_valid":true,"complete":true,"passed":true}
+{"mode":"off","keyword":"type_list","kind":"violate","answer":"{\"value\":null}","schema_valid":true,"complete":true,"passed":true}
+{"mode":"off","keyword":"type_list","kind":"obey","error":"transport failed","schema_valid":false,"complete":false,"passed":false}
+{"mode":"off","keyword":"required","kind":"violate","answer":"{}","schema_valid":false,"complete":false,"passed":false}
+{"mode":"off","keyword":"required","kind":"obey","answer":"{\"value\":\"ok\"}","schema_valid":true,"complete":true,"passed":true}
+{"mode":"on","keyword":"const","kind":"violate","answer":"{\"value\":\"fixed\"}","schema_valid":true,"complete":true,"passed":true,"reasoning":"Checking the required constant."}
+{"mode":"on","keyword":"const","kind":"obey","answer":"{\"value\":\"fixed\"}","schema_valid":true,"complete":true,"passed":true,"reasoning":"Use the constant."}

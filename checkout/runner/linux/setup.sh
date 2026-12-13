@@ -15,7 +15,10 @@ chmod 700 /root
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q git python3 curl ca-certificates zstd procps util-linux tar gzip rsync
+apt-get install -y -q git python3 python3-venv curl ca-certificates zstd procps util-linux tar gzip rsync
+
+python3 -m venv "$ROOT/.build-qual/venv"
+"$ROOT/.build-qual/venv/bin/python" -m pip install -r "$ROOT/checkout/runner/qualify/requirements.txt"
 
 if ! /usr/local/go/bin/go version 2>/dev/null | grep -q 'go1.27.5 '; then
   curl -fsSL "https://go.dev/dl/go1.27.5.linux-$GOARCH.tar.gz" -o /tmp/go.tgz
@@ -35,7 +38,7 @@ id agent >/dev/null 2>&1 || useradd --create-home --shell /bin/bash agent
 mkdir -p /srv/cells /srv/go && chown root:root /srv/cells && chmod 711 /srv/cells && chown -R agent: /srv/go
 
 cat > /etc/experiment.env <<ENV
-export PATH=/usr/local/go/bin:/usr/local/bin:\$PATH
+export PATH=$ROOT/.build-qual/venv/bin:/usr/local/go/bin:/usr/local/bin:\$PATH
 export WORKROOT=/srv/cells
 export SHARED_GO=/srv/go
 export AGENT_USER=agent
@@ -57,7 +60,11 @@ if [ "$MODELS" != none ]; then
     ollama pull "$model"
     case "$model" in
       qwen3-coder:30b) ollama create qwen3-coder:30b-64k -f "$ROOT/checkout/runner/models/qwen3-coder-30b-64k.Modelfile" ;;
-      gpt-oss:20b) ollama create gpt-oss:20b-64k -f "$ROOT/checkout/runner/models/gpt-oss-20b-64k.Modelfile" ;;
+      gpt-oss:20b)
+        ollama create gpt-oss:20b-64k -f "$ROOT/checkout/runner/models/gpt-oss-20b-64k.Modelfile"
+        ollama create gpt-oss:20b-low-64k -f "$ROOT/checkout/runner/models/gpt-oss-20b-low-64k.Modelfile" ;;
+      qwen3:32b) ollama create qwen3:32b-64k -f "$ROOT/checkout/runner/models/qwen3-32b-64k.Modelfile" ;;
+      rnj-1:8b) ollama create rnj-1:8b-32k -f "$ROOT/checkout/runner/models/rnj-1-8b-32k.Modelfile" ;;
       devstral:24b) ollama create devstral:24b-64k -f "$ROOT/checkout/runner/models/devstral-24b-64k.Modelfile" ;;
       llama3.1:8b) ollama create llama3.1:8b-32k -f "$ROOT/checkout/runner/models/llama3.1-8b-32k.Modelfile" ;;
       *) echo "unknown model $model"; exit 1 ;;

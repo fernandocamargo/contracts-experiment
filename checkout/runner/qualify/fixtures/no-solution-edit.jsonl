@@ -1,0 +1,3 @@
+{"type":"tool_use","part":{"callID":"r","tool":"read","state":{"status":"completed","input":{"filePath":"README.md"},"output":"Instructions"}}}
+{"type":"tool_use","part":{"callID":"w","tool":"write","state":{"status":"completed","input":{"filePath":"notes.txt","content":"done"},"output":"Written"}}}
+{"type":"tool_use","part":{"callID":"b","tool":"bash","state":{"status":"completed","input":{"command":"go test ./..."},"output":"FAIL"}}}
