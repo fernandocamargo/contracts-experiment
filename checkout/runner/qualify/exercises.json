@@ -1,0 +1,305 @@
+{
+  "source": "https://github.com/exercism/go",
+  "revision": "514d499c3d7ea7e9d03fc52fbe6774cbc6a5e0b3",
+  "word_count": "Whitespace-delimited tokens in prompt.md, including Markdown.",
+  "exercises": [
+    {
+      "exercise": "affine-cipher",
+      "words": 509,
+      "prompt_sources": [
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "affine_cipher.go"
+      ],
+      "test_files": [
+        "affine_cipher_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "all-your-base",
+      "words": 324,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md",
+        ".docs/instructions.append.md"
+      ],
+      "solution_files": [
+        "all_your_base.go"
+      ],
+      "test_files": [
+        "all_your_base_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "anagram",
+      "words": 340,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md",
+        ".docs/instructions.append.md"
+      ],
+      "solution_files": [
+        "anagram.go"
+      ],
+      "test_files": [
+        "anagram_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "baffling-birthdays",
+      "words": 317,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "baffling_birthdays.go"
+      ],
+      "test_files": [
+        "baffling_birthdays_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "bank-account",
+      "words": 432,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md",
+        ".docs/instructions.append.md"
+      ],
+      "solution_files": [
+        "bank_account.go"
+      ],
+      "test_files": [
+        "bank_account_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "binary-search",
+      "words": 391,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "binary_search.go"
+      ],
+      "test_files": [
+        "binary_search_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "binary-search-tree",
+      "words": 385,
+      "prompt_sources": [
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "binary_search_tree.go"
+      ],
+      "test_files": [
+        "binary_search_tree_test.go"
+      ]
+    },
+    {
+      "exercise": "book-store",
+      "words": 438,
+      "prompt_sources": [
+        ".docs/instructions.md",
+        ".docs/instructions.append.md"
+      ],
+      "solution_files": [
+        "book_store.go"
+      ],
+      "test_files": [
+        "book_store_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "bottle-song",
+      "words": 333,
+      "prompt_sources": [
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "bottle_song.go"
+      ],
+      "test_files": [
+        "bottle_song_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "change",
+      "words": 317,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "change.go"
+      ],
+      "test_files": [
+        "change_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "dnd-character",
+      "words": 417,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "dnd_character.go"
+      ],
+      "test_files": [
+        "dnd_character_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "etl",
+      "words": 328,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "etl.go"
+      ],
+      "test_files": [
+        "etl_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "food-chain",
+      "words": 463,
+      "prompt_sources": [
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "food_chain.go"
+      ],
+      "test_files": [
+        "food_chain_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "gigasecond",
+      "words": 310,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "gigasecond.go"
+      ],
+      "test_files": [
+        "gigasecond_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "house",
+      "words": 551,
+      "prompt_sources": [
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "house.go"
+      ],
+      "test_files": [
+        "house_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "luhn",
+      "words": 442,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "luhn.go"
+      ],
+      "test_files": [
+        "luhn_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "micro-blog",
+      "words": 310,
+      "prompt_sources": [
+        ".docs/instructions.md",
+        ".docs/instructions.append.md"
+      ],
+      "solution_files": [
+        "micro_blog.go"
+      ],
+      "test_files": [
+        "micro_blog_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "phone-number",
+      "words": 332,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md",
+        ".docs/instructions.append.md"
+      ],
+      "solution_files": [
+        "phone_number.go"
+      ],
+      "test_files": [
+        "phone_number_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "pig-latin",
+      "words": 389,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "pig_latin.go"
+      ],
+      "test_files": [
+        "pig_latin_test.go",
+        "cases_test.go"
+      ]
+    },
+    {
+      "exercise": "sieve",
+      "words": 587,
+      "prompt_sources": [
+        ".docs/introduction.md",
+        ".docs/instructions.md"
+      ],
+      "solution_files": [
+        "sieve.go"
+      ],
+      "test_files": [
+        "sieve_test.go",
+        "cases_test.go"
+      ]
+    }
+  ]
+}

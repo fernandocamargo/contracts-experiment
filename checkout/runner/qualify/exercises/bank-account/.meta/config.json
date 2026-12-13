@@ -1,0 +1,35 @@
+{
+  "authors": [
+    "soniakeys"
+  ],
+  "contributors": [
+    "alebaffa",
+    "bitfield",
+    "ekingery",
+    "ferhatelmas",
+    "hilary",
+    "homelinen",
+    "JensChrG",
+    "juergenhoetzel",
+    "kytrinyx",
+    "leenipper",
+    "parroty",
+    "petertseng",
+    "robphoenix",
+    "sebito91",
+    "tleen"
+  ],
+  "files": {
+    "solution": [
+      "bank_account.go"
+    ],
+    "test": [
+      "bank_account_test.go",
+      "cases_test.go"
+    ],
+    "example": [
+      ".meta/example.go"
+    ]
+  },
+  "blurb": "Simulate a bank account supporting opening/closing, withdrawals, and deposits of money. Watch out for concurrent transactions!"
+}
