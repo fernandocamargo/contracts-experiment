@@ -32,6 +32,7 @@ WORK="$CELL/work"; AGENT_DIR="$CELL/agent"; AGENT_HOME="$CELL/home"; SHARED_GO="
 mkdir -p "$WORK" "$AGENT_DIR" "$AGENT_HOME" "$SHARED_GO/gopath" "$SHARED_GO/gocache" "$RUN/agent" "$ROOT/runs/bin"
 printf '{"steps": %s, "seconds": %s}\n' "$STEPS" "$LIMIT" > "$RUN/budget.json"  # the budget this run had
 if [ "$(uname)" = Darwin ]; then
+  # macOS has no AGENT_USER: keep its existing sandbox and file permissions unchanged.
   PROFILE="(version 1)(allow default)
   (deny file-read* file-write* (subpath \"$ROOT\") (subpath \"$WORKROOT\") (subpath \"$HOME/_dev\") (subpath \"$HOME/.claude\")
     (subpath \"$HOME/.agents\") (subpath \"$HOME/.codex\") (subpath \"$HOME/.config\") (subpath \"$HOME/Documents\")
@@ -46,14 +47,20 @@ if [ "$(uname)" = Darwin ]; then
       sandbox-exec -p "$PROFILE" "$@"
   }
 else
-  # Linux (the rented machines, linux/setup.sh): the runner runs as root, and the agent runs as AGENT_USER, which owns
-  # only its cell. The repository (hidden tests and references included) is in root's home, which AGENT_USER cannot
+  # Linux (the rented machines, linux/setup.sh): the runner runs as root, and AGENT_USER first owns its cell;
+  # protected paths then go back to root. The repository is in root's home, which AGENT_USER cannot
   # enter. WORKROOT lets AGENT_USER pass through, but not list the cells. Each machine runs one run at a time.
   AGENT_USER=${AGENT_USER:-agent}
   sandboxed() {
-    chown -R "$AGENT_USER": "$CELL" "$SHARED_GO"
+    local file_mode_paths
+    file_mode_paths=$(opencode_settings --file-mode-paths "$ARM") || return 1
+    mkdir -p "$CELL/tmp" || return 1
+    chown -R "$AGENT_USER": "$CELL" "$SHARED_GO" || return 1
+    python3 -I "$ROOT/checkout/runner/readonly.py" protect "$CELL" "$file_mode_paths" || return 1
+    # Root owns the workspace's protected ancestors too, so Git must trust this cell's baseline explicitly.
     runuser -u "$AGENT_USER" -- env HOME="$AGENT_HOME" OPENCODE_DISABLE_CLAUDE_CODE=1 \
-      GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" "$@"
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$WORK" \
+      TMPDIR="$CELL/tmp" GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache" "$@"
   }
 fi
 cd "$ROOT" || exit 1
@@ -70,17 +77,33 @@ NAME=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;print(json.load(sy
 ACT="Work with your tools now: read the files you need, edit the code, and run the build. Do not stop to describe a plan. Do not stop until the build passes."
 
 # OpenCode's settings for both arms: way A's provider block (the same models and context limits), and code mode off.
-opencode_settings() { # <file> <arm>
+opencode_settings() { # <file|--permission-paths|--file-mode-paths> <arm>
   python3 -I - "$1" "$2" "$ROOT/arms/a/harness/opencode.json" "$STEPS" <<'PY'
 import json, sys
 path, arm, source, steps = sys.argv[1:5]
+plain = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'arms/a/harness/**', 'opencode.json')
+factory = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'checkout/arms/b/factory/**',
+           'checkout/arms/b/cmd/**', 'checkout/arms/b/REFERENCE.md', '**/zz_generated.go',
+           '**/feature.json', 'opencode.json')
+permission_paths = {
+    '0': plain,
+    'a': plain + ('AGENTS.md', '.opencode/**'),
+    'b': factory,
+    'bp': factory + ('checkout/arms/b/plus/**', 'AGENTS.md', '.opencode/**'),
+    'c': factory,
+}[arm]
+# The A/B+ loops write these paths between phases as the agent's user; exclude them from modes for every way.
+file_mode_paths = tuple(p for p in permission_paths if p not in ('opencode.json', 'AGENTS.md', '.opencode/**'))
+if path in ('--permission-paths', '--file-mode-paths'):
+    print('\n'.join(permission_paths if path == '--permission-paths' else file_mode_paths))
+    sys.exit(0)
 shared = json.load(open(source))
 config = json.load(open(path)) if arm == 'a' else {
     "$schema": "https://opencode.ai/config.json", "lsp": False, "mcp": {},
-    "permission": {kind: {"*": "allow", "checkout/platform/**": "deny", "checkout/TEAM-RULES.md": "deny",
-        "checkout/arms/b/factory/**": "deny", "checkout/arms/b/cmd/**": "deny", "checkout/arms/b/REFERENCE.md": "deny",
-        "**/zz_generated.go": "deny", "**/feature.json": "deny", "opencode.json": "deny"} for kind in ("edit", "write")},
+    "permission": {},
 }
+for kind in ('edit', 'write'):
+    config['permission'][kind] = {'*': 'allow', **dict.fromkeys(permission_paths, 'deny')}
 if arm in ('b', 'bp'):
     # The same kind of guard as way A's: no shell writes to the platform, the rules, or way B's own machinery.
     config["permission"]["bash"] = {"*": "allow", "git push*": "deny", "curl *": "deny", "wget *": "deny", "rm -rf /*": "deny",
@@ -89,16 +112,11 @@ if arm in ('b', 'bp'):
         "*sed -i*checkout/platform*": "deny", "*sed -i*checkout/arms/b/factory*": "deny", "*sed -i*checkout/arms/b/cmd*": "deny",
         "*sed -i*checkout/arms/b/plus*": "deny", "*sed -i*zz_generated.go*": "deny", "*sed -i*feature.json*": "deny"}
 if arm == '0':
-    protected = ('checkout/platform', 'checkout/TEAM-RULES.md', 'arms/a/harness', 'opencode.json')
-    config['permission'] = {kind: {'*': 'allow', **{path + ('/**' if path in ('checkout/platform', 'arms/a/harness') else ''): 'deny'
-        for path in protected}} for kind in ('edit', 'write')}
     config['permission']['bash'] = {'*': 'allow', 'git push*': 'deny', 'curl *': 'deny', 'wget *': 'deny', 'rm -rf /*': 'deny',
-        **{pattern: 'deny' for path in protected for pattern in ('*>*' + path + '*', '*sed -i*' + path + '*')}}
+        **{pattern: 'deny' for path in permission_paths for pattern in ('*>*' + path.removesuffix('/**') + '*', '*sed -i*' + path.removesuffix('/**') + '*')}}
 if arm == 'bp':
     # Way B+ loads its AGENTS.md as way A does, and its own harness is protected too.
     config["instructions"] = ["AGENTS.md"]
-    for kind in ("edit", "write"):
-        config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
 config["permission"].update(dict.fromkeys(("execute", "webfetch", "websearch", "subagent"), "deny"))
 if arm in ('0', 'b'):
