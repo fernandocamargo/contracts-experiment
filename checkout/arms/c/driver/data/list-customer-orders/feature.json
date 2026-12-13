@@ -1,0 +1,5 @@
+{
+  "route": "GET /customers/{id}/orders",
+  "roles": ["customer", "support"],
+  "resource": {"view": "customer-orders", "param": "id"}
+}

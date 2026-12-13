@@ -1,0 +1,102 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "PaymentID",
+          "type": "string",
+          "tags": {
+            "json": "-",
+            "path": "id"
+          }
+        },
+        {
+          "name": "Amount",
+          "type": "int64",
+          "tags": {
+            "json": "amount"
+          }
+        },
+        {
+          "name": "Currency",
+          "type": "string",
+          "tags": {
+            "json": "currency"
+          }
+        }
+      ]
+    },
+    "Output": {
+      "fields": [
+        {
+          "name": "PaymentID",
+          "type": "string",
+          "tags": {
+            "json": "paymentId"
+          }
+        },
+        {
+          "name": "Receipt",
+          "type": "string",
+          "tags": {
+            "json": "receipt"
+          }
+        },
+        {
+          "name": "Status",
+          "type": "string",
+          "tags": {
+            "json": "status"
+          }
+        }
+      ]
+    },
+    "Resource": {
+      "fields": [
+        {
+          "name": "ID",
+          "type": "string",
+          "tags": {
+            "json": "id"
+          }
+        },
+        {
+          "name": "Owner",
+          "type": "string",
+          "tags": {
+            "json": "owner"
+          }
+        },
+        {
+          "name": "Amount",
+          "type": "platform.Money",
+          "tags": {
+            "json": "amount"
+          }
+        },
+        {
+          "name": "Status",
+          "type": "string",
+          "tags": {
+            "json": "status"
+          }
+        },
+        {
+          "name": "Receipt",
+          "type": "string",
+          "tags": {
+            "json": "receipt,omitempty"
+          }
+        },
+        {
+          "name": "Captured",
+          "type": "int64",
+          "tags": {
+            "json": "captured,omitempty"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "var currency = regexp.MustCompile(`^[A-Z]{3}$`)"
+}

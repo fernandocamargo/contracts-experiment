@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "order.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "folders"],
+  "properties": {
+    "version": { "const": 1 },
+    "folders": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "oneOf": [{ "$ref": "#/$defs/ready" }, { "$ref": "#/$defs/request" }]
+      }
+    },
+    "unassigned": { "$ref": "#/$defs/quotes" }
+  },
+  "$defs": {
+    "quotes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "declarations", "slots"],
+      "properties": {
+        "outcome": { "const": "ready" },
+        "declarations": { "$ref": "#/$defs/quotes" },
+        "slots": { "type": "object", "additionalProperties": { "$ref": "#/$defs/quotes" } }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "need", "why", "decision", "signature", "guarantees"],
+      "properties": {
+        "outcome": { "const": "request" },
+        "need": { "$ref": "#/$defs/quotes" },
+        "why": { "type": "string" },
+        "decision": { "type": "string" },
+        "signature": { "type": "string" },
+        "guarantees": { "type": "string" }
+      }
+    }
+  }
+}

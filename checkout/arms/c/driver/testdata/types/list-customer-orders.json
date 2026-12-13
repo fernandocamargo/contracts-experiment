@@ -1,0 +1,46 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "Customer",
+          "type": "string",
+          "tags": {
+            "json": "-",
+            "path": "id"
+          }
+        }
+      ]
+    },
+    "Output": {
+      "fields": [
+        {
+          "name": "Orders",
+          "type": "[]Line",
+          "tags": {
+            "json": "orders"
+          }
+        }
+      ]
+    },
+    "Resource": {
+      "fields": [
+        {
+          "name": "Customer",
+          "type": "string",
+          "tags": {
+            "json": "customer"
+          }
+        },
+        {
+          "name": "Orders",
+          "type": "[]Line",
+          "tags": {
+            "json": "orders"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "type Line struct {\n\tOrderID string `json:\"orderId\"`\n\tStatus  string `json:\"status\"`\n\tTotal   int64  `json:\"total\"`\n}"
+}

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -26,12 +27,29 @@ import (
 )
 
 func main() {
+	slots := flag.Bool("slots", false, "print the vocabulary manifest without generating files")
+	flag.Parse()
 	features, service := "features", "service"
-	if len(os.Args) > 1 {
-		features = os.Args[1]
+	if flag.NArg() > 0 {
+		features = flag.Arg(0)
 	}
-	if len(os.Args) > 2 {
-		service = os.Args[2]
+	if *slots {
+		paths := flag.Args()
+		if len(paths) == 0 {
+			paths = []string{features}
+		}
+		manifest, err := slotsManifest(paths)
+		if err == nil {
+			err = json.NewEncoder(os.Stdout).Encode(manifest)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if flag.NArg() > 1 {
+		service = flag.Arg(1)
 	}
 	if err := generate(features, service); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -1,0 +1,122 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "SKU",
+          "type": "string",
+          "tags": {
+            "json": "sku"
+          }
+        },
+        {
+          "name": "Quantity",
+          "type": "int",
+          "tags": {
+            "json": "quantity"
+          }
+        },
+        {
+          "name": "Address",
+          "type": "platform.Address",
+          "tags": {
+            "json": "address"
+          }
+        }
+      ]
+    },
+    "State": {
+      "fields": [
+        {
+          "name": "Customer",
+          "type": "string",
+          "tags": {
+            "json": "customer"
+          }
+        },
+        {
+          "name": "SKU",
+          "type": "string",
+          "tags": {
+            "json": "sku"
+          }
+        },
+        {
+          "name": "Quantity",
+          "type": "int",
+          "tags": {
+            "json": "quantity"
+          }
+        },
+        {
+          "name": "Address",
+          "type": "platform.Address",
+          "tags": {
+            "json": "address"
+          }
+        },
+        {
+          "name": "Price",
+          "type": "platform.Money",
+          "tags": {
+            "json": "price"
+          }
+        },
+        {
+          "name": "Score",
+          "type": "int",
+          "tags": {
+            "json": "score"
+          }
+        },
+        {
+          "name": "Reservation",
+          "type": "string",
+          "tags": {
+            "json": "reservation,omitempty"
+          }
+        },
+        {
+          "name": "Authorization",
+          "type": "string",
+          "tags": {
+            "json": "authorization,omitempty"
+          }
+        },
+        {
+          "name": "Label",
+          "type": "string",
+          "tags": {
+            "json": "label,omitempty"
+          }
+        }
+      ]
+    },
+    "Output": {
+      "fields": [
+        {
+          "name": "OrderID",
+          "type": "string",
+          "tags": {
+            "json": "orderId"
+          }
+        },
+        {
+          "name": "Total",
+          "type": "platform.Money",
+          "tags": {
+            "json": "total"
+          }
+        },
+        {
+          "name": "Label",
+          "type": "string",
+          "tags": {
+            "json": "label"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "type sequence struct {\n\tNext int64 `json:\"next\"`\n}"
+}

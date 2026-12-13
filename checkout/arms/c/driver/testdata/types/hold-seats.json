@@ -1,0 +1,67 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "EventID",
+          "type": "string",
+          "tags": {
+            "json": "-",
+            "path": "id"
+          }
+        },
+        {
+          "name": "Quantity",
+          "type": "int",
+          "tags": {
+            "json": "quantity"
+          }
+        }
+      ]
+    },
+    "Output": {
+      "fields": [
+        {
+          "name": "HoldID",
+          "type": "string",
+          "tags": {
+            "json": "holdId"
+          }
+        },
+        {
+          "name": "Quantity",
+          "type": "int",
+          "tags": {
+            "json": "quantity"
+          }
+        }
+      ]
+    },
+    "Resource": {
+      "fields": [
+        {
+          "name": "ID",
+          "type": "string",
+          "tags": {
+            "json": "id"
+          }
+        },
+        {
+          "name": "Seats",
+          "type": "int",
+          "tags": {
+            "json": "seats"
+          }
+        },
+        {
+          "name": "Holds",
+          "type": "[]Hold",
+          "tags": {
+            "json": "holds"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "type Hold struct {\n\tID       string `json:\"id\"`\n\tCustomer string `json:\"customer\"`\n\tQuantity int    `json:\"quantity\"`\n}"
+}

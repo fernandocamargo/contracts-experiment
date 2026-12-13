@@ -1,0 +1,6 @@
+{
+  "route": "PATCH /orders/{id}/shipping-address",
+  "roles": ["customer"],
+  "resource": {"table": "orders", "param": "id"},
+  "work": "apply"
+}

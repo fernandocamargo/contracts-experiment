@@ -1,0 +1,42 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "ProductID",
+          "type": "string",
+          "tags": {
+            "json": "-",
+            "path": "id"
+          }
+        }
+      ]
+    },
+    "Output": {
+      "fields": [
+        {
+          "name": "ProductID",
+          "type": "string",
+          "tags": {
+            "json": "productId"
+          }
+        },
+        {
+          "name": "Price",
+          "type": "platform.Money",
+          "tags": {
+            "json": "price"
+          }
+        },
+        {
+          "name": "Recommendations",
+          "type": "[]string",
+          "tags": {
+            "json": "recommendations"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": ""
+}

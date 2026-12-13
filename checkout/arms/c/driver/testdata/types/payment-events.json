@@ -1,0 +1,30 @@
+{
+  "types": {
+    "Event": {
+      "fields": [
+        {
+          "name": "ID",
+          "type": "string",
+          "tags": {
+            "json": "id"
+          }
+        },
+        {
+          "name": "Type",
+          "type": "string",
+          "tags": {
+            "json": "type"
+          }
+        },
+        {
+          "name": "PaymentID",
+          "type": "string",
+          "tags": {
+            "json": "paymentId"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "type payment struct {\n\tID     string `json:\"id\"`\n\tStatus string `json:\"status\"`\n}"
+}

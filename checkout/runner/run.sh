@@ -1,5 +1,5 @@
 #!/bin/bash
-# One checkout run: checkout/runner/run.sh <a|b|bp> <model> <task id>   (bp is way B+)
+# One checkout run: checkout/runner/run.sh <0|a|b|bp|c> <model> <task id>   (bp is way B+)
 #
 # 1. A fresh workspace with only what the arm may see, and a git baseline. The hidden tests and the task generator
 #    are not in it.
@@ -23,8 +23,9 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ARM=$1; MODEL=$2; TASK=$3
+case "$ARM" in 0|a|b|bp|c) ;; *) echo "unknown arm $ARM"; exit 2 ;; esac
 LIMIT=${LIMIT:-3600}; STEPS=${STEPS:-250}; AGENT=${AGENT:-opencode}
-ID="$(date +%Y%m%d-%H%M%S)-$ARM-$(echo "$MODEL" | tr '/:' '__')-$TASK"
+ID="$(date +%Y%m%d-%H%M%S)-$ARM-$(echo "$MODEL" | tr '/:' '__')-$TASK${VARIANT:+-$VARIANT}"
 RUN="$ROOT/runs/checkout/$ID"
 WORKROOT=${WORKROOT:-$HOME/.cache/contracts-experiment-work}; CELL="$WORKROOT/$ID"
 WORK="$CELL/work"; AGENT_DIR="$CELL/agent"; AGENT_HOME="$CELL/home"; SHARED_GO="${SHARED_GO:-$HOME/.cache/contracts-experiment-go}"
@@ -58,6 +59,11 @@ fi
 cd "$ROOT" || exit 1
 go build -o "$ROOT/runs/bin/tasks" ./checkout/cmd/tasks && go build -o "$ROOT/runs/bin/checkout-rules" ./checkout/runner/rules || exit 1
 TASKS="$ROOT/runs/bin/tasks"
+if [ "$ARM" = c ]; then
+  (cd checkout/arms/c && go build -o "$ROOT/runs/bin/drive" ./cmd/drive && go build -o "$ROOT/runs/bin/interpret" ./cmd/interpret) || exit 1
+  mkdir -p "$CELL/bin"
+  cp "$ROOT/runs/bin/drive" "$ROOT/runs/bin/interpret" "$CELL/bin/"
+fi
 NAME=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;print(json.load(sys.stdin)['name'])") || exit 1
 "$TASKS" text "$TASK" > "$RUN/task.md"
 # The same working instruction for every arm and every model (protocol section 13).
@@ -82,13 +88,19 @@ if arm in ('b', 'bp'):
         "*>*checkout/arms/b/cmd*": "deny", "*>*checkout/arms/b/plus*": "deny", "*>*zz_generated.go*": "deny", "*>*feature.json*": "deny",
         "*sed -i*checkout/platform*": "deny", "*sed -i*checkout/arms/b/factory*": "deny", "*sed -i*checkout/arms/b/cmd*": "deny",
         "*sed -i*checkout/arms/b/plus*": "deny", "*sed -i*zz_generated.go*": "deny", "*sed -i*feature.json*": "deny"}
+if arm == '0':
+    protected = ('checkout/platform', 'checkout/TEAM-RULES.md', 'arms/a/harness', 'opencode.json')
+    config['permission'] = {kind: {'*': 'allow', **{path + ('/**' if path in ('checkout/platform', 'arms/a/harness') else ''): 'deny'
+        for path in protected}} for kind in ('edit', 'write')}
+    config['permission']['bash'] = {'*': 'allow', 'git push*': 'deny', 'curl *': 'deny', 'wget *': 'deny', 'rm -rf /*': 'deny',
+        **{pattern: 'deny' for path in protected for pattern in ('*>*' + path + '*', '*sed -i*' + path + '*')}}
 if arm == 'bp':
     # Way B+ loads its AGENTS.md as way A does, and its own harness is protected too.
     config["instructions"] = ["AGENTS.md"]
     for kind in ("edit", "write"):
         config["permission"][kind].update({"checkout/arms/b/plus/**": "deny", "AGENTS.md": "deny", ".opencode/**": "deny"})
 config["permission"]["external_directory"] = "deny"  # nothing outside the workspace (the second harness survey)
-if arm == 'b':
+if arm in ('0', 'b'):
     # Bare way B's one OpenCode call stops at STEPS model steps, as the loops of ways A and B+ stop at STEPS turns (#1395).
     config["agents"] = {"build": {"steps": int(steps)}}  # OpenCode 2.4's key, as in ways A and B+ (the V1 key `agent` also held, #1476)
 config["provider"] = shared["provider"]
@@ -104,7 +116,25 @@ json.dump(config, open(path, "w"), indent=2)
 PY
 }
 
-if [ "$ARM" = a ]; then
+if [ "$ARM" = 0 ]; then
+  python3 -I "$ROOT/checkout/runner/setup-way0.py" "$ROOT" "$WORK" || exit 1
+  opencode_settings "$WORK/opencode.json" 0
+  OWNED=("arms/a/features/$NAME")
+  ALLOWED='^(arms/a/features/'"$NAME"'/)'
+  cat > "$RUN/spec.md" <<PROMPT
+You work in a Go service. Write this feature.
+
+$(cat "$RUN/task.md")
+
+## In this repository
+
+Write the feature in the folder arms/a/features/$NAME/, as one Go package.
+Read arms/a/harness/KIT-API.md and checkout/TEAM-RULES.md first, then the examples in arms/a/harness/examples/.
+When you finish, run: go build ./... && go test ./arms/a/features/$NAME/...
+
+$ACT
+PROMPT
+elif [ "$ARM" = a ]; then
   tar cf - go.mod checkout/platform checkout/TEAM-RULES.md arms/a/harness | (cd "$WORK" && tar xf -)
   opencode_settings "$WORK/arms/a/harness/opencode.json" a
   { cat "$RUN/task.md"; printf '\n## In this repository\n\nWrite the feature in the folder arms/a/features/%s/, as one Go package.\n' "$NAME"; } > "$RUN/spec.md"
@@ -115,9 +145,10 @@ else
   # Bare way B gets no part of way B+'s harness; way B+ gets it.
   EXCLUDE=(--exclude DESIGN.md --exclude GUIDE.md); [ "$ARM" = b ] && EXCLUDE+=(--exclude checkout/arms/b/plus)
   tar cf - "${EXCLUDE[@]}" go.mod checkout/platform checkout/TEAM-RULES.md checkout/arms/b | (cd "$WORK" && tar xf -)
+  if [ "$ARM" = c ]; then rm -rf "$WORK/checkout/arms/b/plus/AGENTS.md" "$WORK/checkout/arms/b/plus/.opencode"; fi
   "$TASKS" write-b "$TASK" "$WORK/checkout/arms/b/features" || exit 1
   (cd "$WORK/checkout/arms/b" && go run ./cmd/generate > "$RUN/setup.txt" 2>&1) || { echo "way B's build failed before the run"; exit 1; }
-  printf '{}' > "$WORK/opencode.json"; opencode_settings "$WORK/opencode.json" "$ARM"
+  if [ "$ARM" != c ]; then printf '{}' > "$WORK/opencode.json"; opencode_settings "$WORK/opencode.json" "$ARM"; fi
   OWNED=(); ALLOWED='^(checkout/arms/b/service/zz_generated\.go$'
   FOLDERS=""; EMPTY=""
   while read -r folder; do
@@ -157,11 +188,15 @@ PROMPT
 fi
 (cd "$WORK" && git init -q -b main && git add -A && git -c user.name=experiment -c user.email=experiment@localhost commit -q -m baseline)
 cp "$RUN/spec.md" "$CELL/spec.md"
+cp "$RUN/task.md" "$CELL/task.md"
 
 START=$(date +%s); STATUS=0
 case "$AGENT" in
   opencode)
-    if [ "$ARM" = a ]; then
+    if [ "$ARM" = c ]; then
+      (cd "$WORK" && sandboxed "$CELL/bin/drive" -root "$WORK" -model "$MODEL" -record "$AGENT_DIR" -calls "$STEPS" -timeout "${LIMIT}s" "$CELL/task.md" "${OWNED[@]}" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
+      GRACE=0
+    elif [ "$ARM" = a ]; then
       (cd "$WORK" && sandboxed ./arms/a/harness/scripts/run-task.sh "$MODEL" "$CELL/spec.md" --timeout-sec "$LIMIT" --max-turns "$STEPS" --output-dir "$AGENT_DIR" > "$RUN/agent.out" 2>&1) & AGENTPID=$!
       GRACE=120 # run-task.sh keeps its own budget; this only stops a hang
     elif [ "$ARM" = bp ]; then
@@ -176,10 +211,11 @@ case "$AGENT" in
     wait $AGENTPID; STATUS=$?
     pkill -P $WATCH 2>/dev/null; kill $WATCH 2>/dev/null; wait $WATCH 2>/dev/null ;;
   reference)
-    [ "$ARM" = a ] && { echo "AGENT=reference is for ways B and B+"; exit 1; }
+    case "$ARM" in 0|a|c) echo "AGENT=reference is for ways B and B+"; exit 1 ;; esac
     "$TASKS" reference-b "$TASK" "$WORK/checkout/arms/b/features" ;;
   none) ;;
   smoke)
+    [ "$ARM" = c ] && { echo "way C uses the driver's public-example dry run, not the OpenCode tool smoke"; exit 1; }
     (cd "$WORK" && sandboxed opencode run --model "$MODEL" --auto --standalone --archived --print-logs --format json \
       "Use the write tool once: write the file smokecheck/smoke.go with the two lines 'package smokecheck' and 'const Ready = true'. Then stop." \
       > "$AGENT_DIR/transcript.jsonl" 2> "$RUN/agent.out") ;;
@@ -205,7 +241,8 @@ for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$
 (cd "$WORK" && go build ./... > "$RUN/build.txt" 2>&1); BUILD=$?
 mkdir -p "$WORK/checkout/zzcheck"
 cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$WORK/checkout/"
-"$TASKS" glue "$ARM" "$TASK" "$WORK/checkout/zzcheck/hidden_test.go"
+GLUE_ARM="$ARM"; [ "$ARM" = 0 ] && GLUE_ARM=a; [ "$ARM" = c ] && GLUE_ARM=b
+"$TASKS" glue "$GLUE_ARM" "$TASK" "$WORK/checkout/zzcheck/hidden_test.go"
 (cd "$WORK" && go test -race -count=1 -timeout 600s -json ./checkout/zzcheck/ > "$RUN/hidden.jsonl" 2>&1)
 EXISTING=(); for folder in "${OWNED[@]}"; do [ -d "$WORK/$folder" ] && EXISTING+=("$WORK/$folder"); done
 if [ ${#EXISTING[@]} -gt 0 ]; then "$ROOT/runs/bin/checkout-rules" "${EXISTING[@]}" > "$RUN/rules.txt" 2>&1; else : > "$RUN/rules.txt"; fi

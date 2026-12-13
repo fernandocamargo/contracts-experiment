@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "declarations.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["types", "helpers"],
+  "properties": {
+    "types": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/type" }
+    },
+    "helpers": { "type": "string" }
+  },
+  "$defs": {
+    "type": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fields"],
+          "properties": {
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "type", "tags"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1 },
+                  "type": { "type": "string", "minLength": 1 },
+                  "tags": { "type": "object", "additionalProperties": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["underlying"],
+          "properties": { "underlying": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    }
+  }
+}

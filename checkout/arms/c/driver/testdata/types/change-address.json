@@ -1,0 +1,74 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "OrderID",
+          "type": "string",
+          "tags": {
+            "json": "-",
+            "path": "id"
+          }
+        },
+        {
+          "name": "Address",
+          "type": "platform.Address",
+          "tags": {
+            "json": "address"
+          }
+        }
+      ]
+    },
+    "Output": {
+      "fields": [
+        {
+          "name": "OrderID",
+          "type": "string",
+          "tags": {
+            "json": "orderId"
+          }
+        },
+        {
+          "name": "Address",
+          "type": "platform.Address",
+          "tags": {
+            "json": "address"
+          }
+        }
+      ]
+    },
+    "Resource": {
+      "fields": [
+        {
+          "name": "ID",
+          "type": "string",
+          "tags": {
+            "json": "id"
+          }
+        },
+        {
+          "name": "Owner",
+          "type": "string",
+          "tags": {
+            "json": "owner"
+          }
+        },
+        {
+          "name": "Status",
+          "type": "string",
+          "tags": {
+            "json": "status"
+          }
+        },
+        {
+          "name": "Address",
+          "type": "platform.Address",
+          "tags": {
+            "json": "address"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": ""
+}

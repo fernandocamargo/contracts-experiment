@@ -1,0 +1,6 @@
+{
+  "kind": "projection",
+  "topic": "order.events",
+  "view": "customer-orders",
+  "attempts": 3
+}

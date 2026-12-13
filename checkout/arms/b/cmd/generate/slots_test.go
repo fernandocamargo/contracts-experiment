@@ -1,0 +1,76 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func TestManifestIncludesOptionalSlotsWithoutReadingContracts(t *testing.T) {
+	root := t.TempDir()
+	feature(t, root, "consume", `{"kind":"consumer","topic":"events"}`, "invalid Go")
+	dir := filepath.Join(root, "features")
+	if err := os.Mkdir(filepath.Join(dir, "request"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := slotsManifest([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, slot := range got[0].Slots {
+		names = append(names, slot.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"Identify", "Handle", "Poison", "Transient"}) || !got[0].Slots[2].Optional || got[0].Slots[0].Optional {
+		t.Fatalf("slots: %+v", got[0].Slots)
+	}
+	if string(got[0].Feature) != `{"kind":"consumer","topic":"events"}` || got[1].Feature != nil {
+		t.Fatalf("features: %+v", got)
+	}
+	if _, err := json.Marshal(got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "consume", "zz_generated.go")); !os.IsNotExist(err) {
+		t.Fatal("manifest generated a file")
+	}
+}
+
+func TestManifestSagaGroupAndProjectionOrder(t *testing.T) {
+	root := t.TempDir()
+	feature(t, root, "a-route", `{"route":"GET /x/{id}","resource":{"view":"v","param":"id"},"idempotent":true}`, "")
+	feature(t, root, "z-view", `{"kind":"projection","topic":"events","view":"v"}`, "")
+	feature(t, root, "saga", `{"kind":"saga","route":"POST /o","deadline":"5s","steps":[{"name":"reserve","undo":true}]}`, "")
+	got, err := slotsManifest([]string{filepath.Join(root, "features")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Kind != "projection" {
+		t.Fatalf("order: %+v", got)
+	}
+	if got[1].Slots[1].Name != "Authorize" || !reflect.DeepEqual(got[1].Groups, [][]string{{"Validate"}, {"Same"}, {"Authorize"}, {"Steps"}, {"Transient"}}) {
+		t.Fatalf("HTTP vocabulary or pipeline order: %+v", got[1])
+	}
+	want := [][]string{{"Validate"}, {"Authorize"}, {"Same"}, {"Begin", "StepReserve", "UndoReserve", "Finish"}, {"Transient"}}
+	if !reflect.DeepEqual(got[2].Groups, want) {
+		t.Fatalf("groups: %v", got[2].Groups)
+	}
+}
+
+func TestSelectedFolderCanBeNamedFeatures(t *testing.T) {
+	root := t.TempDir()
+	feature(t, root, "features", `{"route":"GET /features"}`, "")
+	path := filepath.Join(root, "features", "features")
+	got, err := slotsManifest([]string{path + string(filepath.Separator)})
+	if err != nil || len(got) != 1 || got[0].Kind != "http" {
+		t.Fatalf("%+v: %v", got, err)
+	}
+	if err := os.Remove(filepath.Join(path, "feature.json")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = slotsManifest([]string{path})
+	if err != nil || len(got) != 1 || got[0].Feature != nil {
+		t.Fatalf("request: %+v: %v", got, err)
+	}
+}

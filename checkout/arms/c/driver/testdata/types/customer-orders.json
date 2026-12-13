@@ -1,0 +1,62 @@
+{
+  "types": {
+    "Event": {
+      "fields": [
+        {
+          "name": "Customer",
+          "type": "string",
+          "tags": {
+            "json": "customer"
+          }
+        },
+        {
+          "name": "Sequence",
+          "type": "int64",
+          "tags": {
+            "json": "sequence"
+          }
+        },
+        {
+          "name": "OrderID",
+          "type": "string",
+          "tags": {
+            "json": "orderId"
+          }
+        },
+        {
+          "name": "Status",
+          "type": "string",
+          "tags": {
+            "json": "status"
+          }
+        },
+        {
+          "name": "Total",
+          "type": "int64",
+          "tags": {
+            "json": "total"
+          }
+        }
+      ]
+    },
+    "View": {
+      "fields": [
+        {
+          "name": "Customer",
+          "type": "string",
+          "tags": {
+            "json": "customer"
+          }
+        },
+        {
+          "name": "Orders",
+          "type": "[]Line",
+          "tags": {
+            "json": "orders"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "type Line struct {\n\tOrderID string `json:\"orderId\"`\n\tStatus  string `json:\"status\"`\n\tTotal   int64  `json:\"total\"`\n}"
+}

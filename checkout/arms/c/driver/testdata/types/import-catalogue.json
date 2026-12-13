@@ -1,0 +1,16 @@
+{
+  "types": {
+    "Input": {
+      "fields": [
+        {
+          "name": "Items",
+          "type": "[]Item",
+          "tags": {
+            "json": "items"
+          }
+        }
+      ]
+    }
+  },
+  "helpers": "type Item struct {\n\tSKU   string         `json:\"sku\"`\n\tPrice platform.Money `json:\"price\"`\n}"
+}

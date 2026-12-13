@@ -1,0 +1,8 @@
+{
+  "route": "POST /payments/{id}/capture",
+  "roles": ["customer", "support"],
+  "status": 201,
+  "resource": {"table": "payments", "param": "id"},
+  "idempotent": true,
+  "calls": {"provider": {"attempts": 3, "base": "100ms", "max": "1s", "timeout": "2s", "failures": 5, "cooldown": "30s"}}
+}

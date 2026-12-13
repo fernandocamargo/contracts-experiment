@@ -1,0 +1,5 @@
+{
+  "route": "GET /products/{id}",
+  "optional": true,
+  "calls": {"catalogue": {"attempts": 2, "base": "50ms", "max": "200ms", "timeout": "500ms", "failures": 5, "cooldown": "30s"}}
+}
