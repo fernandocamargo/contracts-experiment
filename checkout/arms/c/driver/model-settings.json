@@ -9,5 +9,9 @@
   "qwen2.5-coder:14b-32k": {"context": 32768, "output": 8192, "opencode_options": {}, "think": null},
   "qwen3:32b-nothink-32k": {"context": 32768, "output": 8192, "opencode_options": {"reasoningEffort": "none"}, "think": false},
   "qwen3:14b-nothink-32k": {"context": 32768, "output": 8192, "opencode_options": {"reasoningEffort": "none"}, "think": false},
-  "mistral-small3.2:24b-32k": {"context": 32768, "output": 8192, "opencode_options": {}, "think": null}
+  "mistral-small3.2:24b-32k": {"context": 32768, "output": 8192, "opencode_options": {}, "think": null},
+  "openai/gpt-6.3-astra": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "google/gemini-4-carbon": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "claude-agent/claude-opus-5-5": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "claude-agent/claude-fable-5-2": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null}
 }

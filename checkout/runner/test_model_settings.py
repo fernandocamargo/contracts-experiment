@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from model_settings import SETTINGS, SETTINGS_FILE
+from model_settings import SETTINGS, SETTINGS_FILE, opencode_models, provider_for
 from qualify.common import chat_request
 from qualify.run import opencode_settings
 
@@ -15,8 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 class ModelSettingsTests(unittest.TestCase):
     def test_every_modelfile_has_one_settings_row_with_the_same_context(self):
         modelfiles = list((ROOT / "checkout/runner/models").glob("*.Modelfile"))
-        self.assertEqual(len(modelfiles), len(SETTINGS))
-        for alias, settings in SETTINGS.items():
+        local = {alias: settings for alias, settings in SETTINGS.items() if provider_for(alias) == 'ollama'}
+        self.assertEqual(len(modelfiles), len(local))
+        self.assertEqual(set(opencode_models()), set(local))
+        for alias, settings in local.items():
             path = ROOT / "checkout/runner/models" / (alias.replace(":", "-") + ".Modelfile")
             self.assertIn(f'PARAMETER num_ctx {settings["context"]}', path.read_text())
 
