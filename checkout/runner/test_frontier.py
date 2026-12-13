@@ -49,7 +49,7 @@ class ConfigTests(unittest.TestCase):
     def test_frontier_rows_have_no_options_and_never_enter_the_local_catalog(self):
         for model in MODELS:
             self.assertEqual(SETTINGS[model]['opencode_options'], {})
-        self.assertEqual({provider_for(model) for model in SETTINGS if '/' in model}, {'openai', 'google', 'claude-agent'})
+        self.assertEqual({provider_for(model) for model in SETTINGS if '/' in model}, {'openai', 'google', 'anthropic', 'claude-agent'})
         for model, settings in SETTINGS.items():
             if provider_for(model) != 'ollama':
                 self.assertEqual(settings['opencode_options'], {})

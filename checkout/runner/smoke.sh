@@ -8,7 +8,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 MODEL=$1; shift; WAYS=${*:-0 a b bp}; FAILED=0
 case "$MODEL" in
-  openai/*|google/*|claude-agent/*)
+  openai/*|google/*|anthropic/*|claude-agent/*)
     [ "$(uname)" = Darwin ] || { echo "frontier models require macOS; Linux is not supported" >&2; exit 2; }
     case " $WAYS " in *" c "*) echo "way C refuses frontier models: its driver calls Ollama directly" >&2; exit 2 ;; esac ;;
 esac

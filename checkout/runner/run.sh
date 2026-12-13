@@ -30,7 +30,7 @@ FRONTIER_AUTH=${FRONTIER_AUTH:-$HOME/.contracts-experiment-auth}
 # The sandbox matches real paths, so resolve symbolic links (macOS: /var is /private/var).
 FRONTIER_AUTH=$(cd "$FRONTIER_AUTH" 2>/dev/null && pwd -P || echo "$FRONTIER_AUTH")
 case "$MODEL" in
-  openai/*|google/*|claude-agent/*)
+  openai/*|google/*|anthropic/*|claude-agent/*)
     [ "$ARM" != c ] || { echo "way C refuses frontier models: its driver calls Ollama directly" >&2; exit 2; }
     [ "$(uname)" = Darwin ] || { echo "frontier models require macOS; Linux is not supported" >&2; exit 2; }
     FRONTIER=1 ;;

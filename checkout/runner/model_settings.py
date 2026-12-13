@@ -9,7 +9,7 @@ SETTINGS = json.loads(SETTINGS_FILE.read_text())
 
 def provider_for(model):
     provider = model.split("/", 1)[0]
-    return provider if provider in ("openai", "google", "claude-agent") and "/" in model else "ollama"
+    return provider if provider in ("openai", "google", "anthropic", "claude-agent") and "/" in model else "ollama"
 
 
 def opencode_models():

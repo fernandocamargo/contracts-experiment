@@ -13,5 +13,6 @@
   "openai/gpt-6.3-astra": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
   "google/gemini-4-carbon": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
   "claude-agent/claude-opus-5-5": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
-  "claude-agent/claude-fable-5-2": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null}
+  "claude-agent/claude-fable-5-2": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null},
+  "anthropic/claude-fable-5-2": {"context": 65536, "output": 8192, "opencode_options": {}, "think": null}
 }
