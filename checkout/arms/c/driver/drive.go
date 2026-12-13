@@ -31,8 +31,10 @@ type Summary struct {
 	UnassignedShare float64        `json:"unassigned_share"`
 	EditErrors      int            `json:"edit_errors"`
 	// RepeatedHelpers counts the helper declarations that the driver dropped, because types or functions own the name.
-	RepeatedHelpers int       `json:"repeated_helpers"`
-	Findings        []Finding `json:"findings"`
+	RepeatedHelpers int `json:"repeated_helpers"`
+	// DroppedQuotes counts the quotes of the work order that were absent from the task. The driver dropped them (#1520).
+	DroppedQuotes int       `json:"dropped_quotes"`
+	Findings      []Finding `json:"findings"`
 }
 
 type Attempt struct {
@@ -549,9 +551,8 @@ func Drive(ctx context.Context, config Config) (summary Summary, err error) {
 	if err != nil {
 		return summary, err
 	}
-	if err = auditOrder(string(task), &order); err != nil {
-		return summary, err
-	}
+	auditOrder(string(task), &order)
+	summary.DroppedQuotes = len(order.Dropped)
 	if len(task) > 0 {
 		for _, quote := range order.Unassigned {
 			summary.UnassignedShare += float64(len(quote)) / float64(len(task))

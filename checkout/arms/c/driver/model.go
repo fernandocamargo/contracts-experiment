@@ -179,12 +179,11 @@ func (m *Model) Interpret(ctx context.Context, task string, folders []Folder) (O
 	var order Order
 	for {
 		_, err := m.call(ctx, "interpret", "order", input, doc, false, func(raw []byte) error {
+			order = Order{}
 			if err := json.Unmarshal(raw, &order); err != nil {
 				return fail(NotJSON, err)
 			}
-			if err := auditOrder(task, &order); err != nil {
-				return fail(Refused, err)
-			}
+			auditOrder(task, &order)
 			return nil
 		})
 		if err == nil {
@@ -195,9 +194,5 @@ func (m *Model) Interpret(ctx context.Context, task string, folders []Folder) (O
 			return Order{}, err
 		}
 		input.Fields["refused"] = map[string]any{"kind": refused.kind, "message": refused.Error()}
-		var quotes *QuoteError
-		if errors.As(refused, &quotes) {
-			input.Fields["refused"].(map[string]any)["quotes"] = quotes.Quotes
-		}
 	}
 }
