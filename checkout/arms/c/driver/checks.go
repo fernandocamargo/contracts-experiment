@@ -239,23 +239,8 @@ func unfinished(root string, folders []Folder) []Finding {
 			result = append(result, Finding{Check: "unfinished", Folder: folder.Folder, Message: dir + ": no contracts and no REQUEST.md", Owner: owner(folder, "")})
 			continue
 		}
-		path := filepath.Join(dir, "contracts.go")
-		raw, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil || !bytes.Contains(raw, []byte("not decided yet")) {
-			continue
-		}
-		files, file, err := parseSource(string(raw))
-		start := len(result)
-		if err == nil {
-			for _, decl := range file.Decls {
-				if contractDecl(decl, contractNames(folder)) && strings.Contains(render(files, decl), "not decided yet") {
-					result = append(result, Finding{Check: "unfinished", Folder: folder.Folder, File: &path, Message: "a contract is still a stub ('not decided yet')", Owner: owner(folder, decl.(*ast.FuncDecl).Name.Name)})
-				}
-			}
-		}
-		if len(result) == start {
-			result = append(result, Finding{Check: "unfinished", Folder: folder.Folder, File: &path, Message: "a contract is still a stub ('not decided yet')", Owner: owner(folder, "")})
-		}
+		// A contract still left as its stub is found by contractcheck (B07), which compares syntax trees with the
+		// generator's stub bodies, as way B+'s check.sh does.
 	}
 	return result
 }
