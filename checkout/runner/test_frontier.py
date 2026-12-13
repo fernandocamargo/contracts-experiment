@@ -89,6 +89,9 @@ class RunnerFixture(unittest.TestCase):
         self.connection.execute('PRAGMA journal_mode=WAL')
         self.connection.execute('CREATE TABLE fixture (value TEXT)')
         self.connection.execute("INSERT INTO fixture VALUES ('fixture-row')")
+        self.connection.execute('CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT NOT NULL, value TEXT NOT NULL, '
+                                'connector_id TEXT, method_id TEXT, active INTEGER, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)')
+        self.connection.execute("INSERT INTO credential VALUES ('rotating', 'openai', 'fixture', 'before-refresh', NULL, NULL, 1, 1, 1)")
         self.connection.commit()
         (self.auth / 'claude/projects/previous').mkdir(parents=True)
         (self.auth / 'claude/projects/previous/session.json').write_text('{}')
@@ -125,6 +128,9 @@ if expected:
     with sqlite3.connect(database) as connection:
         assert connection.execute('SELECT value FROM fixture').fetchall() == [('fixture-row',)]
         connection.execute("INSERT INTO fixture VALUES ('run-only')")
+        connection.execute("UPDATE credential SET value = 'after-refresh', time_updated = 2 WHERE id = 'rotating'")
+    with sqlite3.connect(database) as connection:
+        connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')  # the fixture sidecar below must not hide the update
     database.with_name('opencode.db-wal').write_bytes(b'fixture-sidecar')
 observed = {'home': str(home), 'disabled': os.environ.get('OPENCODE_DISABLE_CLAUDE_CODE'),
             'claude_dir': os.environ.get('CLAUDE_CONFIG_DIR'), 'args': sys.argv[1:]}
@@ -157,9 +163,12 @@ sys.exit(int(os.environ.get('FAKE_EXIT', '0')))
     def record(self):
         return next((self.root / 'runs/checkout').iterdir())
 
-    def assert_clean(self):
+    def assert_clean(self, refreshed=True):
         self.assertFalse(list((self.base / 'cells with "quotes"').rglob('opencode.db*')))
         self.assertEqual(self.connection.execute('SELECT value FROM fixture').fetchall(), [('fixture-row',)])
+        # A refreshed sign-in goes back to the experiment's folder; nothing else of the run's database does (#1541).
+        expected = 'after-refresh' if refreshed else 'before-refresh'  # no run copy, nothing to write back
+        self.assertEqual(self.connection.execute('SELECT value FROM credential').fetchall(), [(expected,)])
         self.assertEqual((self.auth / 'claude/settings.json').read_text(), '{"fixture":true}')
 
 
@@ -202,7 +211,7 @@ class LifecycleTests(RunnerFixture):
         self.assertIn('backup failed', result.stderr)
         self.assertFalse((self.auth / 'claude/projects').exists())
         self.assertEqual(json.loads((self.record() / 'summary.json').read_text())['token_scan'], 0)
-        self.assert_clean()
+        self.assert_clean(refreshed=False)
 
     def test_signal_cleans_up_after_stopping_the_agent(self):
         process = subprocess.Popen(['bash', str(self.runner / 'run.sh'), 'b', MODELS[2], 'fixture'],
@@ -266,7 +275,7 @@ fi
         work = self.record() / 'work'
         self.assertEqual(json.loads((work / 'opencode.json').read_text())['enabled_providers'], ['ollama'])
         self.assertIn(f'(subpath "{self.auth}")', (work / 'sandbox-profile.txt').read_text())
-        self.assert_clean()
+        self.assert_clean(refreshed=False)
 
     def test_default_auth_location_uses_the_auth_home_not_the_fresh_home(self):
         default = self.home / '.contracts-experiment-auth'

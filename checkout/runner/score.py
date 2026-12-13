@@ -322,7 +322,8 @@ def main(expected=None):
     # A run the model's provider refused (a usage limit, a rate limit, an outage) says nothing about the ways: it is
     # invalid, and the batch stops. The marks are the provider's own words in the transcripts.
     # Only the provider's own error events count, never the model's text (a task about rate limits mentions them).
-    refusals = ('"type":"provider.free-limit"', 'FreeUsageLimitError', '"status":429', 'Error: Free usage limit', '"type":"provider.rate-limit"', '"type":"provider.unavailable"')
+    refusals = ('"type":"provider.free-limit"', 'FreeUsageLimitError', '"status":429', 'Error: Free usage limit', '"type":"provider.rate-limit"', '"type":"provider.unavailable"',
+                '"type":"provider.auth"', '"type":"provider.quota"')  # an expired sign-in or an empty prepaid account (#1541)
     invalid = ''
     for path in glob.glob(os.path.join(run, 'agent', '*')) + [os.path.join(run, 'agent.out')]:
         try: text = Path(path).read_text(encoding='utf-8', errors='replace')
