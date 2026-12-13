@@ -6,6 +6,14 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 NAME=$1; MODELS=$2; SEED=$3; shift 3
+NATIVE=0; OTHER=0
+for model in ${MODELS//,/ }; do
+  case "$model" in vllm/*) NATIVE=1 ;; *) OTHER=1 ;; esac
+done
+if [ "$NATIVE" = 1 ] && [ "$OTHER" = 1 ]; then
+  echo "native parsing is a separate serving condition: do not mix vllm with other providers in one batch" >&2
+  exit 2
+fi
 LIST="$ROOT/runs/checkout/batches/$NAME.txt"
 mkdir -p "$(dirname "$LIST")"
 WAYS=${WAYS:-a b bp}

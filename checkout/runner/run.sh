@@ -30,6 +30,9 @@ FRONTIER_AUTH=${FRONTIER_AUTH:-$HOME/.contracts-experiment-auth}
 # The sandbox matches real paths, so resolve symbolic links (macOS: /var is /private/var).
 FRONTIER_AUTH=$(cd "$FRONTIER_AUTH" 2>/dev/null && pwd -P || echo "$FRONTIER_AUTH")
 case "$MODEL" in
+  vllm/*)
+    [ "$ARM" != c ] || { echo "way C refuses vllm models: its driver calls Ollama directly" >&2; exit 2; }
+    python3 -I "$ROOT/checkout/runner/model_settings.py" --vllm-args "${MODEL#vllm/}" > /dev/null || exit 2 ;;
   openai/*|google/*|anthropic/*|claude-agent/*)
     [ "$ARM" != c ] || { echo "way C refuses frontier models: its driver calls Ollama directly" >&2; exit 2; }
     [ "$(uname)" = Darwin ] || { echo "frontier models require macOS; Linux is not supported" >&2; exit 2; }
@@ -146,7 +149,7 @@ import json, sys
 from pathlib import Path
 path, arm, source, steps = sys.argv[1:5]
 sys.path.insert(0, str(Path(source).resolve().parents[3] / 'checkout/runner'))
-from model_settings import DENIED_TOOLS, opencode_models, provider_for
+from model_settings import DENIED_TOOLS, opencode_models, provider_for, vllm_provider
 plain = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'arms/a/harness/**', 'opencode.json')
 factory = ('checkout/platform/**', 'checkout/TEAM-RULES.md', 'checkout/arms/b/factory/**',
            'checkout/arms/b/cmd/**', 'checkout/arms/b/REFERENCE.md', '**/zz_generated.go',
@@ -193,6 +196,8 @@ config["enabled_providers"] = [provider]
 config["provider"] = {"ollama": shared["provider"]["ollama"]} if provider == 'ollama' else {}
 if provider == 'ollama':
     config["provider"]["ollama"]["models"].update(opencode_models())
+if provider == 'vllm':
+    config["provider"] = {"vllm": vllm_provider(sys.argv[5])}
 if provider == 'claude-agent':
     config["providers"] = {"claude-agent": {"settings": {"configDir": str(Path(sys.argv[6]) / 'claude')}}}
 config["experimental"] = {"full_codemode": False, "codemode_vm": False, "codemode_repl": False, "codemode_agents": False}

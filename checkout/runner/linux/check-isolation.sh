@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves the isolation on a rented machine, after setup.sh and before any batch. Run as root from the repository.
 # The agent user must not read the repository, list the cells or read another cell, and must reach its own cell,
-# its tools and the Ollama server. Prints one line per check, and exits 1 if any check fails.
+# its tools and the configured server. Prints one line per check, and exits 1 if any check fails.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . /etc/experiment.env
@@ -19,7 +19,18 @@ mustnot "cannot read another cell" cat "$OTHER/file"
 must "can write its own cell" touch "$OWN/work/probe"
 must "can run go" go version
 must "can run opencode" opencode --version
-must "can reach ollama" curl -fsS http://127.0.0.1:11434/api/version
+check_server() {
+  case "${SERVING:-ollama}" in
+    vllm)
+      MODEL="vllm/${VLLM_MODEL:?SERVING=vllm requires VLLM_MODEL}"
+      must "can reach native parsing server" curl -fsS http://127.0.0.1:8000/v1/models ;;
+    ollama)
+      MODEL=
+      must "can reach ollama" curl -fsS http://127.0.0.1:11434/api/version ;;
+    *) echo "unknown SERVING=$SERVING" >&2; exit 2 ;;
+  esac
+}
+check_server
 if python3 -I "$ROOT/checkout/runner/test_opencode_tools.py" > /dev/null 2>&1; then
   echo "ok    all OpenCode ways deny execute, webfetch, websearch and subagent"
 else
