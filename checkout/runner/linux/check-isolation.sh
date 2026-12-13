@@ -79,6 +79,8 @@ for arm in 0 a b bp c; do
   mustnot "$arm: cannot replace a protected ancestor" mv checkout "../checkout-replaced-$arm"
   mustnot "$arm: cannot add a file in a protected directory" touch checkout/platform/denied
   must "$arm: can write in its feature folder" sh -c 'printf writable > "$1/probe.txt"' sh "$feature"
+  # The loops of ways A and B+ copy protected folders into the workspace, then write inside the copy (#1514).
+  must "$arm: a copy of a protected folder is writable" sh -c 'd=$(mktemp -d) && cp -R "$1" "$d/copy" && mkdir -p "$d/copy/bin" && printf ok > "$d/copy/bin/probe" && rm -rf "$d"' sh "$(dirname "$rules")"
   if [ "$arm" != 0 ] && [ "$arm" != a ]; then
     mustnot "$arm: cannot replace feature.json" cp --remove-destination /dev/null "$OWN/work/$feature/feature.json"
     mustnot "$arm: cannot rename a feature with protected metadata" mv "$feature" "$feature-moved"

@@ -77,12 +77,16 @@ class ReadonlyPathsTest(unittest.TestCase):
                     generated = name.startswith('checkout/arms/b/features/') and name.endswith('/zz_generated.go')
                     generated |= name == 'checkout/arms/b/service/zz_generated.go'
                     protected = denied and not generated
-                    self.assertEqual(bool(path.stat().st_mode & 0o222), not protected, name)
+                    # A protected path: root keeps the only write bit (#1514). Any other path: the agent can write it.
+                    if protected:
+                        self.assertFalse(path.stat().st_mode & 0o022, name)
+                    else:
+                        self.assertTrue(path.stat().st_mode & 0o200, name)
                     if protected:
                         self.assertEqual(path.stat().st_mode & 0o444, 0o444, name)
                         chown.assert_any_call(path, 0, 0)
                         for parent in path.parents:
-                            if parent.stat().st_mode & 0o222:
+                            if parent.stat().st_mode & 0o022:
                                 self.assertTrue(parent.stat().st_mode & stat.S_ISVTX, parent)
                                 chown.assert_any_call(parent, 0, cell.stat().st_gid)
                             if parent == cell:

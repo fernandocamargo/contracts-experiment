@@ -30,7 +30,10 @@ def protect(cell, patterns):
         mode = stat.S_IMODE(path.stat().st_mode) | 0o444
         if path.is_dir():
             mode |= 0o111
-        path.chmod(mode & ~0o222)
+        # Root owns the path and only root may write it: the agent's user cannot. A copy that the agent makes (way A's
+        # and way B+'s loops copy their .opencode/ and AGENTS.md each phase) belongs to the agent and stays writable,
+        # because cp gives the copy the source's mode bits (way A's designer, #1514).
+        path.chmod((mode | 0o200) & ~0o022)
         for parent in path.parents:
             if parent not in protected:
                 parents.add(parent)
