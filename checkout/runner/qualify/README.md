@@ -20,19 +20,26 @@ accepted):
 
 | Base candidate | Alias | Context | Reasoning |
 |---|---|---:|---|
+| `qwen3:14b` | `qwen3:14b-nothink-32k` | 32768 | Off |
+| `qwen3:4b-instruct-2507-q4_K_M` | `qwen3:4b-instruct-2507-32k` | 32768 | None (Instruct) |
+| `qwen2.5-coder:7b` | `qwen2.5-coder:7b-32k` | 32768 | None |
+| `qwen3:8b` | `qwen3:8b-nothink-32k` | 32768 | Off |
 | `qwen2.5-coder:14b` | `qwen2.5-coder:14b-32k` | 32768 | None |
 | `qwen3:32b` | `qwen3:32b-nothink-32k` | 32768 | Off |
-| `qwen3:14b` | `qwen3:14b-nothink-32k` | 32768 | Off |
 | `mistral-small3.2:24b` | `mistral-small3.2:24b-32k` | 32768 | None |
 
-This is the round-2 order: public SWE-bench Verified scores of 19.4%, 23.2%,
-27.4%, then no measured score found. These scores use different scaffolds and
-do not measure the quantized, thinking-off aliases. Sources, fit estimates and
-limitations are in `BUILD-REPORT-qualification-round-2.md` at the repository root.
+The first four rows are the small-candidate order fixed before any run (#1548).
+The remaining rows are retained for round-2 reproduction; its original order,
+sources and limitations are in `BUILD-REPORT-qualification-round-2.md` at the
+repository root. The Instruct 2507 tag uses the same Q4_K_M weights as Ollama's
+default `qwen3:4b-instruct` tag and has no thinking mode. All three added bases
+use their default Q4_K_M quantization; tag sources are in
+`BUILD-REPORT-small-models.md` at the repository root.
 
-`MODELS='qwen2.5-coder:14b qwen3:32b qwen3:14b mistral-small3.2:24b'` selects
-these bases in `linux/setup.sh` or `linux/push.sh`. Run `candidate.sh` for each
-base in table order, stopping at the first gate pass. Qwen's Modelfiles include
+`MODELS='qwen3:14b qwen3:4b-instruct-2507-q4_K_M qwen2.5-coder:7b qwen3:8b'`
+selects the small candidates in `linux/setup.sh` or `linux/push.sh`. Run
+`candidate.sh` for each of the first four bases in table order, stopping at the
+first gate pass. The thinking-capable candidates' Modelfiles include
 the documented soft default `SYSTEM /no_think`; native qualification requests
 pin `think: false`, and OpenCode's per-model `options.reasoningEffort: "none"`
 sends `reasoning_effort: "none"` through the OpenAI-compatible endpoint. The
