@@ -26,19 +26,52 @@ class WorkspaceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             work = pathlib.Path(temporary)
             setup.setup(ROOT, work)
-            source = (ROOT / 'arms/a/harness/AGENTS.md').read_text().splitlines(keepends=True)
-            expected = (ROOT / 'arms/a/harness/KIT-API.md').read_text() + '\n' + ''.join(source[16:30])
-            self.assertEqual((work / 'arms/a/harness/KIT-API.md').read_text(), expected)
+            source = (ROOT / 'arms/a/harness/AGENTS.md').read_text(encoding="utf-8").splitlines(keepends=True)
+            expected = ((ROOT / 'arms/a/harness/KIT-API.md').read_text(encoding="utf-8")
+                        + '\n' + source[12] + '\n' + ''.join(source[16:30]))
+            self.assertEqual((work / 'arms/a/harness/KIT-API.md').read_text(encoding="utf-8"), expected)
             wanted = {'opencode.json'}
-            for path in setup.PATHS:
+            for path in ('go.mod', 'checkout/platform', 'checkout/TEAM-RULES.md',
+                         'arms/a/harness/kit', 'arms/a/harness/KIT-API.md', 'arms/a/harness/examples'):
                 original = ROOT / path
                 if original.is_dir():
                     wanted.update(str(file.relative_to(ROOT)) for file in original.rglob('*') if file.is_file())
                 else:
                     wanted.add(path)
             self.assertEqual({str(file.relative_to(work)) for file in work.rglob('*') if file.is_file()}, wanted)
-            self.assertFalse(list(work.rglob('AGENTS.md')))
-            self.assertFalse(list(work.rglob('.opencode')))
+            for name in ('AGENTS.md', '.opencode', 'scripts', 'tools', 'DESIGN.md', 'RUN.md', 'TUNING.md'):
+                self.assertFalse(list(work.rglob(name)), name)
+
+    def test_way0_setup_in_c_locale(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary)
+            result = subprocess.run(
+                [sys.executable, '-I', '-X', 'utf8=0', str(ROOT / 'checkout/runner/setup-way0.py'),
+                 str(ROOT), str(work)],
+                env={**os.environ, 'LC_ALL': 'C', 'LANG': 'C'},
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            source = (ROOT / 'arms/a/harness/AGENTS.md').read_text(encoding="utf-8").splitlines(keepends=True)
+            expected = ((ROOT / 'arms/a/harness/KIT-API.md').read_text(encoding="utf-8")
+                        + '\n' + source[12] + '\n' + ''.join(source[16:30]))
+            self.assertEqual((work / 'arms/a/harness/KIT-API.md').read_text(encoding="utf-8"), expected)
+
+    def test_way0_rejects_changed_example_map_boundaries_before_copy(self):
+        setup = load('setup_way0', 'setup-way0.py')
+        source = (ROOT / 'arms/a/harness/AGENTS.md').read_text(encoding="utf-8").splitlines(keepends=True)
+        for number in (17, 30):
+            with self.subTest(line=number), tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary) / 'source'
+                work = pathlib.Path(temporary) / 'work'
+                agents = root / 'arms/a/harness/AGENTS.md'
+                agents.parent.mkdir(parents=True)
+                changed = source.copy()
+                changed[number - 1] = 'Unexpected boundary\n'
+                agents.write_text(''.join(changed), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, rf'AGENTS\.md line {number}\b'):
+                    setup.setup(root, work)
+                self.assertFalse(work.exists())
 
     def test_way0_configuration_is_bare_and_protects_allowlist(self):
         runner = (ROOT / 'checkout/runner/run.sh').read_text()

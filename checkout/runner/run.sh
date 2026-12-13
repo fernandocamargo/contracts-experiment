@@ -130,6 +130,7 @@ $(cat "$RUN/task.md")
 
 Write the feature in the folder arms/a/features/$NAME/, as one Go package.
 Read arms/a/harness/KIT-API.md and checkout/TEAM-RULES.md first, then the examples in arms/a/harness/examples/.
+Do not edit checkout/platform/, checkout/TEAM-RULES.md or arms/a/harness/.
 When you finish, run: go build ./... && go test ./arms/a/features/$NAME/...
 
 $ACT
