@@ -71,7 +71,8 @@ def verdict(transcript, changed_files, solution_files, test_exit, agent_exit=0, 
         read = tool == "read" and bool(given.get("filePath") or given.get("path")) and state["status"] == "completed"
         edit = tool in ("edit", "write", "apply_patch", "patch") and bool(given) and state["status"] == "completed"
         test = False
-        if tool == "bash" and isinstance(given.get("command"), str):
+        # OpenCode 2.4 names its shell tool "shell"; earlier versions named it "bash".
+        if tool in ("bash", "shell") and isinstance(given.get("command"), str):
             read, edit, test = bash_actions(given["command"])
             # Bash reports a nonzero test exit in a completed tool call too.
             read &= state["status"] == "completed"

@@ -28,6 +28,13 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(result["tests_passed"])
         self.assertEqual(len(result["tool_calls"]), 3)
 
+    def test_opencode_2_4_shell_tool_counts_as_running_tests(self):
+        transcript = fixture("cycle.jsonl").replace('"tool":"bash"', '"tool":"shell"')
+        self.assertIn('"tool":"shell"', transcript)
+        result = verdict(transcript, ["solution.go"], ["solution.go"], 1)
+        self.assertTrue(result["run_tests"])
+        self.assertTrue(result["valid"])
+
     def test_prose_is_not_a_tool_call(self):
         result = verdict(fixture("no-tools.jsonl"), ["solution.go"], ["solution.go"], 0)
         self.assertFalse(result["valid"])
