@@ -3,10 +3,15 @@
 # the runner, in the same sandbox and with the same settings as a real run. It fails when OpenCode could not load a
 # plugin, when a way with an after-edit check did not report after the write, or when the agent wrote nothing.
 #   checkout/runner/smoke.sh <model> [way ...]     (default ways: 0 a b bp)
+# Way c is opt-in: one public-example driver run, up to 20 calls, requiring a record without transport failures.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 MODEL=$1; shift; WAYS=${*:-0 a b bp}; FAILED=0
 for way in $WAYS; do
+  if [ "$way" = c ]; then
+    python3 -I -B "$ROOT/checkout/runner/smoke-c.py" "$MODEL" || FAILED=1
+    continue
+  fi
   RUN=$(AGENT=smoke LIMIT=300 "$ROOT/checkout/runner/run.sh" "$way" "$MODEL" limits-1 2>/dev/null | tail -1)
   problems=()
   [ -d "$RUN" ] || { echo "$way: FAIL (the runner gave no run folder)"; FAILED=1; continue; }

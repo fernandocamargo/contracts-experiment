@@ -1,12 +1,127 @@
 # Scores one checkout run into summary.json, and prints one line.
 #   score.py <run dir> <arm> <model> <task id> <agent exit> <build exit> <seconds>
-import json, os, sys, glob, collections
+#   score.py --measures <run dir> [...]   refresh measures without rerunning the build or hidden checks
+import json, os, sys, glob, collections, re, shlex
 from pathlib import Path
 
 
 def lines(path, errors='strict'):
     with open(path, encoding='utf-8', errors=errors) as source:
         yield from source
+
+
+def generator_command(command):
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|()\n')
+        lexer.whitespace = ' \t\r'
+        lexer.whitespace_split = True
+        parts, args = [], []
+        for token in lexer:
+            if token and all(char in ';&|()\n' for char in token):
+                parts.append(args)
+                args = []
+            else:
+                args.append(token)
+        parts.append(args)
+    except ValueError:
+        return False
+    for args in parts:
+        while args and (re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', args[0]) or args[0] in ('env', 'command')):
+            args = args[1:]
+        if not args:
+            continue
+        executable, rest = Path(args[0]).name, args[1:]
+        if executable == 'check.sh' or (executable in ('bash', 'sh') and rest and Path(rest[0]).name == 'check.sh'):
+            return True
+        if executable in ('bash', 'sh', 'zsh') and len(rest) > 1 and rest[0] in ('-c', '-lc'):
+            if generator_command(rest[1]): return True
+        if executable == 'go':
+            if rest[:1] == ['-C']:
+                rest = rest[2:]
+            if rest[:1] == ['generate'] or (rest[:2] == ['run', './cmd/generate'] and '-slots' not in rest):
+                return True
+    return False
+
+
+def vocabulary_errors(output):
+    count, section = 0, None
+    for line in output.splitlines():
+        if re.match(r'^\S.* \(feature [^)]+\):$', line):
+            section = 'contracts'
+        elif re.match(r'^\S.*feature\.json:', line):
+            section = 'feature'
+            # Decoder and duplicate route/topic diagnostics are single lines, without bullets.
+            if re.search(r'json: (?:unknown field|cannot unmarshal .* into Go struct field)| already (?:answers|consumes) ', line):
+                count += 1
+        elif line.startswith('  - ') and section:
+            message = line[4:]
+            if section == 'feature':
+                count += not message.startswith('the folder name ')
+            elif re.match(r'(?:type \w+ (?:is missing\.|has the name of the contract )|\w+ (?:is missing\.|has the wrong signature\.)|Input(?: must be a struct|\.\w+:))', message):
+                count += 1
+        elif line and not line[0].isspace():
+            section = None
+    return count
+
+
+def training_gap(run):
+    checks, seen = [], set()
+
+    def record(moment, output):
+        reports = re.split(r'(?m)(?=^the build stopped:?$)', output)
+        if len(reports) > 1: reports = reports[1:]
+        # shortcut: silent repetitions inside one shell result need per-invocation telemetry to be separated.
+        for report in reports:
+            checks.append((moment, len(checks), vocabulary_errors(report),
+                           bool(re.search(r'\.\.\. \(\d+ more lines', report))))
+
+    for path in sorted(Path(run, 'agent').glob('*.jsonl')):
+        for line in lines(path, errors='replace'):
+            try: event = json.loads(line)
+            except ValueError: continue
+            if not isinstance(event, dict) or event.get('type') != 'tool_use': continue
+            part = event.get('part') or {}
+            state = part.get('state') or {}
+            if state.get('status') not in ('completed', 'error'): continue
+            call_id = part.get('callID') or part.get('id')
+            if call_id and call_id in seen: continue
+            if call_id: seen.add(call_id)
+            moment = (state.get('time') or {}).get('end') or event.get('timestamp') or len(checks)
+            output = state.get('output') or state.get('error') or ''
+            output, marker, report = output.partition('[harness post-edit check]')
+            if part.get('tool') in ('bash', 'shell') and generator_command((state.get('input') or {}).get('command', '')):
+                record(moment, output)
+            if marker and part.get('tool') in ('edit', 'write', 'patch', 'apply_patch'):
+                record(moment, report)
+    # Loop checks have their own log; check.log and check-final.log are copies, not additional executions.
+    path = Path(run, 'agent', 'loop-events.ndjson')
+    if path.exists():
+        for line in lines(path, errors='replace'):
+            try: event = json.loads(line)
+            except ValueError: continue
+            if event.get('event') != 'check_finish': continue
+            log = Path(run, 'agent', Path(event.get('log', '')).name)
+            if log.is_file():
+                record(event.get('ts_ms', len(checks)), log.read_text(encoding='utf-8', errors='replace'))
+    checks.sort()
+    counts = [check[2] for check in checks]
+    center = (len(counts) - 1) / 2
+    slope = (sum((index - center) * count for index, count in enumerate(counts)) /
+             sum((index - center) ** 2 for index in range(len(counts)))) if len(counts) > 1 else None
+    return {'counts': counts, 'slope': slope, 'first': counts[0] if counts else None,
+            'last': counts[-1] if counts else None, 'truncated': any(check[3] for check in checks)}
+
+
+def measures(run, arm):
+    if arm in ('b', 'bp'):
+        return {'training_gap': training_gap(run)}
+    if arm == 'c':
+        try: driver = json.loads(Path(run, 'agent', 'summary.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError): driver = {}
+        result = {key: driver[key] for key in ('calls', 'failed_answers', 'edit_errors', 'unassigned_share', 'variant') if key in driver}
+        result.update(repeated_helpers=driver.get('repeated_helpers'), driver_status=driver.get('status'))
+        return result
+    return {}
 
 
 def main(expected=None):
@@ -76,10 +191,7 @@ def main(expected=None):
         for mark in refusals:
             if mark in text: invalid = mark; break
         if invalid: break
-    driver = {}
-    if arm == 'c':
-        try: driver = json.loads(Path(run, 'agent', 'summary.json').read_text())
-        except (OSError, ValueError): pass
+    measured = measures(run, arm)
     summary = {
         'arm': arm, 'model': model, 'task': task, 'invalid': invalid, 'agent_exit': int(status), 'builds': build == '0',
         'hidden_pass': len(expected) - len(failed), 'hidden_total': len(expected), 'all_pass': not failed and build == '0' and not outside,
@@ -88,13 +200,22 @@ def main(expected=None):
         'lines_added': added, 'lines_removed': removed, 'seconds': int(seconds), 'tokens': dict(tokens),
         'tool_calls': tool_calls, 'unknown_tool_calls': dict(unknown_tools), 'edit_errors': edit_errors,
         'calls': calls if arm == 'c' else None, 'failed_answers': dict(failed_answers) if arm == 'c' else {},
-        'unassigned_share': driver.get('unassigned_share') if arm == 'c' else None,
-        'variant': driver.get('variant', os.environ.get('VARIANT', '') if arm == 'c' else ''),
+        'unassigned_share': measured.get('unassigned_share') if arm == 'c' else None,
+        'variant': measured.get('variant', os.environ.get('VARIANT', '') if arm == 'c' else ''),
     }
+    summary.update(measured)
     Path(run, 'summary.json').write_text(json.dumps(summary, indent=1))
     print(f"{os.path.basename(run)}: {'INVALID (' + invalid + '), ' if invalid else ''}build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
           f"{' ALL' if summary['all_pass'] else ''}{(', REQUESTED' if summary['requested_contract'] else ', no request') if request_run else ''}, rule findings {len(findings)}, outside changes {len(outside)}, +{added}/-{removed} lines, {seconds}s")
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:2] == ['--measures']:
+        for run in sys.argv[2:]:
+            path = Path(run, 'summary.json')
+            summary = json.loads(path.read_text(encoding='utf-8'))
+            summary.update(measures(run, summary['arm']))
+            path.write_text(json.dumps(summary, indent=1), encoding='utf-8')
+            print(path)
+    else:
+        main()
