@@ -18,6 +18,7 @@ type manifestSlot struct {
 	Signature string `json:"signature"`
 	Comment   string `json:"comment"`
 	Optional  bool   `json:"optional"`
+	Stub      string `json:"stub"`
 }
 
 type manifestFolder struct {
@@ -75,7 +76,7 @@ func slotsManifest(paths []string) ([]manifestFolder, error) {
 		}
 		var saga []string
 		for _, each := range slots {
-			entry.Slots = append(entry.Slots, manifestSlot{each.name, each.signature(), each.doc, !each.required})
+			entry.Slots = append(entry.Slots, manifestSlot{each.name, each.signature(), each.doc, !each.required, each.stub})
 			if feature.Kind == "saga" && (each.name == "Begin" || each.name == "Finish" || strings.HasPrefix(each.name, "Step") || strings.HasPrefix(each.name, "Undo")) {
 				saga = append(saga, each.name)
 				if each.name == "Finish" {
