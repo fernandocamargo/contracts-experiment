@@ -21,6 +21,9 @@ def check_record(agent):
 
 
 def main(model):
+    if model.startswith('vllm/'):
+        print('way C refuses vllm models: its driver calls Ollama directly', file=sys.stderr)
+        return 2
     run = pathlib.Path(tempfile.mkdtemp(prefix='contracts-smoke-c-'))
     try:
         with (run / 'setup.out').open('w') as output:

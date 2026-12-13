@@ -1,13 +1,22 @@
 #!/bin/bash
 # Sets up a rented Linux machine (Ubuntu or Debian, NVIDIA GPU, run as root) for the experiment's runs, with the same
 # versions as the author's Mac: Go 1.27.5, Ollama 0.30.10, OpenCode 2.4.0, and the three models with their context
-# aliases (models.sh). Run it from the repository: checkout/runner/linux/setup.sh. It writes /etc/experiment.env,
+# aliases (models.sh). SERVING=vllm VLLM_MODEL=<name> selects native parsing instead. Run it from the repository:
+# checkout/runner/linux/setup.sh. It writes /etc/experiment.env,
 # which run.sh and batch.sh need: source it before a batch.
 #
 # The isolation (run.sh): the runner runs as root; each agent runs as the user "agent", which owns only its own
 # cell under /srv/cells. The repository lives in root's home, which "agent" cannot enter.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+SERVING=${SERVING:-ollama}
+case "$SERVING" in
+  ollama) VLLM_MODEL= ;;
+  vllm)
+    [ -n "${VLLM_MODEL:-}" ] || { echo "SERVING=vllm requires VLLM_MODEL" >&2; exit 2; }
+    python3 -I "$ROOT/checkout/runner/model_settings.py" --vllm-args "$VLLM_MODEL" > /dev/null ;;
+  *) echo "unknown SERVING=$SERVING (choose ollama or vllm)" >&2; exit 2 ;;
+esac
 case "$(uname -m)" in x86_64) GOARCH=amd64; OCARCH=x64 ;; aarch64|arm64) GOARCH=arm64; OCARCH=arm64 ;; *) echo "unknown CPU $(uname -m)"; exit 1 ;; esac
 
 case "$ROOT" in /root/*) ;; *) echo "Put the repository in root's home (for example /root/contracts-experiment): the agent must not reach it"; exit 1 ;; esac
@@ -25,7 +34,7 @@ if ! /usr/local/go/bin/go version 2>/dev/null | grep -q 'go1.27.5 '; then
   rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tgz && rm /tmp/go.tgz
 fi
 
-if ! ollama --version 2>/dev/null | grep -q '0.30.10'; then
+if [ "$SERVING" = ollama ] && ! ollama --version 2>/dev/null | grep -q '0.30.10'; then
   curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.30.10 sh
 fi
 
@@ -42,8 +51,15 @@ export PATH=$ROOT/.build-qual/venv/bin:/usr/local/go/bin:/usr/local/bin:\$PATH
 export WORKROOT=/srv/cells
 export SHARED_GO=/srv/go
 export AGENT_USER=agent
+export SERVING=$SERVING
+export VLLM_MODEL=${VLLM_MODEL:-}
 ENV
 
+if [ "$SERVING" = vllm ]; then
+  pkill -x ollama 2>/dev/null || true
+  bash "$ROOT/checkout/runner/linux/setup-vllm.sh" "$VLLM_MODEL"
+else
+  bash "$ROOT/checkout/runner/linux/setup-vllm.sh" --stop
 # Ollama: a container has no systemd, so the server runs in the background here, with its log in /var/log. It always
 # restarts, from /: push.sh deletes and clones the repository again, and a server whose folder was deleted cannot start
 # a model ("cannot get current path"; every smoke test of the second budget batch failed on it, #1452). pkill exits 1
@@ -79,9 +95,13 @@ if [ "$MODELS" != none ]; then
     esac
   done
 fi
+fi
 
 . /etc/experiment.env
-echo "--- versions"; go version; ollama --version; opencode --version
-echo "--- models (the Mac has qwen3-coder:30b 06c1097efce0, gpt-oss:20b f38aa0c53da5, llama3.1:8b 46e0c10c039e)"
-ollama list || true
+echo "--- versions"; go version; opencode --version
+if [ "$SERVING" = ollama ]; then
+  ollama --version
+  echo "--- models (the Mac has qwen3-coder:30b 06c1097efce0, gpt-oss:20b f38aa0c53da5, llama3.1:8b 46e0c10c039e)"
+  ollama list || true
+fi
 nvidia-smi --query-gpu=name,memory.total --format=csv 2>/dev/null || echo "no NVIDIA GPU found"
