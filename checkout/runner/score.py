@@ -68,7 +68,7 @@ def training_gap(run):
     checks, seen = [], set()
 
     def record(moment, output):
-        reports = re.split(r'(?m)(?=^the build stopped$)', output)
+        reports = re.split(r'(?m)(?=^the build stopped:?$)', output)
         if len(reports) > 1: reports = reports[1:]
         # shortcut: silent repetitions inside one shell result need per-invocation telemetry to be separated.
         for report in reports:
