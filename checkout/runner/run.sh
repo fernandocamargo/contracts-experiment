@@ -121,7 +121,7 @@ if [ "$ARM" = c ]; then
   cp "$ROOT/runs/bin/drive" "$ROOT/runs/bin/interpret" "$CELL/bin/"
   # The perfect-order diagnostic: the driver runs the adapter next to its own executable (VARIANT=perfect, spec section 4).
   if [ "${VARIANT:-}" = perfect ]; then
-    (cd checkout/arms/c && go build -o "$ROOT/runs/bin/perfect" ./cmd/perfect) || exit 1
+    (cd checkout/arms/c/cmd/perfect && go build -o "$ROOT/runs/bin/perfect" .) || exit 1  # its own module (it imports the tasks)
     cp "$ROOT/runs/bin/perfect" "$CELL/bin/"
   fi
 fi

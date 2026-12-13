@@ -214,7 +214,8 @@ func checkOrder(text string, folders []driver.Folder, order driver.Order) error 
 		}
 		for _, quote := range quotes {
 			if quote == "" || !strings.Contains(text, quote) {
-				return &driver.QuoteError{Quotes: []string{quote}}
+				// The perfect order is the adapter's own: a quote absent from the task is a fault in it, so it stops (#1541).
+				return fmt.Errorf("quote absent from task: %q", quote)
 			}
 		}
 	}
