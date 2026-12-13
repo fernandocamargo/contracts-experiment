@@ -81,7 +81,7 @@ class RunnerFixture(unittest.TestCase):
         settings.write_text(json.dumps(SETTINGS))
         self.home = self.base / 'author-home'
         self.home.mkdir()
-        self.auth = self.base / 'fake auth'
+        self.auth = (self.base / 'fake auth').resolve()  # the runner resolves it: the sandbox matches real paths
         self.database = self.auth / 'home/.local/share/opencode/opencode.db'
         self.database.parent.mkdir(parents=True)
         self.connection = sqlite3.connect(self.database)
@@ -141,7 +141,8 @@ if os.environ.get('FAKE_SLEEP'):
     time.sleep(30)
 sys.exit(int(os.environ.get('FAKE_EXIT', '0')))
 ''')
-        self.env = {**os.environ, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
+        self.env = {**os.environ, 'RUNNER_PASS_ENV': 'EXPECT_AUTH FAKE_LEAK FAKE_SLEEP FAKE_EXIT ROOT',
+                    'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
                     'HOME': str(self.home), 'FRONTIER_AUTH': str(self.auth),
                     'WORKROOT': str(self.base / 'cells with "quotes"'),
                     'SHARED_GO': str(self.base / 'go-cache'), 'AGENT': 'smoke', 'LIMIT': '10', 'STEPS': '37',

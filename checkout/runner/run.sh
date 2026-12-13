@@ -27,6 +27,8 @@ case "$ARM" in 0|a|b|bp|c) ;; *) echo "unknown arm $ARM"; exit 2 ;; esac
 LIMIT=${LIMIT:-3600}; STEPS=${STEPS:-250}; AGENT=${AGENT:-opencode}
 FRONTIER=0; CLAUDE=0
 FRONTIER_AUTH=${FRONTIER_AUTH:-$HOME/.contracts-experiment-auth}
+# The sandbox matches real paths, so resolve symbolic links (macOS: /var is /private/var).
+FRONTIER_AUTH=$(cd "$FRONTIER_AUTH" 2>/dev/null && pwd -P || echo "$FRONTIER_AUTH")
 case "$MODEL" in
   openai/*|google/*|claude-agent/*)
     [ "$ARM" != c ] || { echo "way C refuses frontier models: its driver calls Ollama directly" >&2; exit 2; }
@@ -84,6 +86,8 @@ if [ "$(uname)" = Darwin ]; then
   # session (Claude Code, Codex) would otherwise pass that session's variables, its tokens included, to the run.
   CLEAN_ENV=(PATH="$PATH" USER="$USER" LOGNAME="${LOGNAME:-$USER}" LANG="${LANG:-en_US.UTF-8}" TMPDIR="${TMPDIR:-/tmp}"
     ${OLLAMA_HOST:+OLLAMA_HOST="$OLLAMA_HOST"} HOME="$AGENT_HOME" GOPATH="$SHARED_GO/gopath" GOCACHE="$SHARED_GO/gocache")
+  # RUNNER_PASS_ENV names more variables to pass (the runner's tests use it for their fake agent).
+  for name in ${RUNNER_PASS_ENV:-}; do [ -n "${!name+x}" ] && CLEAN_ENV+=("$name=${!name}"); done
   sandboxed() {
     if [ "$CLAUDE" = 1 ]; then
       env -i "${CLEAN_ENV[@]}" CLAUDE_CONFIG_DIR="$FRONTIER_AUTH/claude" sandbox-exec -p "$PROFILE" "$@"
