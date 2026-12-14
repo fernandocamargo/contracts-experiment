@@ -19,18 +19,28 @@ func TestAnEventDeliveredThreeTimesHasOneEffectAndPoisonGoesToTheDeadLetters(tes
 			test.Fatal(err)
 		}
 	}
-	version, _ := world.Store.Read("payments", "acme|p1", &map[string]string{})
+	version, found := world.Store.Read("payments", "acme|p1", &map[string]string{})
+	if !found {
+		test.Fatal("the payment is missing")
+	}
 	if version != 2 {
 		test.Fatalf("the payment was written %d times", version-1)
 	}
 	// Malformed and unknown events go to the dead letter queue at once, and the next event still passes.
-	check.Deliver(test, service, "provider.events", platform.Message{ID: "m2", Tenant: "acme", Body: []byte("{not json")})
-	check.Deliver(test, service, "provider.events", platform.Message{ID: "m3", Tenant: "acme", Body: check.Body(test, paymentevents.Event{ID: "ev3", Type: "payment.lost", PaymentID: "p1"})})
+	if err := check.Deliver(test, service, "provider.events", platform.Message{ID: "m2", Tenant: "acme", Body: []byte("{not json")}); err != nil {
+		test.Fatal(err)
+	}
+	if err := check.Deliver(test, service, "provider.events", platform.Message{ID: "m3", Tenant: "acme", Body: check.Body(test, paymentevents.Event{ID: "ev3", Type: "payment.lost", PaymentID: "p1"})}); err != nil {
+		test.Fatal(err)
+	}
 	if err := check.Deliver(test, service, "provider.events", platform.Message{ID: "m4", Tenant: "acme", Body: check.Body(test, paymentevents.Event{ID: "ev4", Type: "payment.refunded", PaymentID: "p1"})}); err != nil {
 		test.Fatal(err)
 	}
 	var stored map[string]string
-	if world.Store.Read("payments", "acme|p1", &stored); stored["status"] != "refunded" || len(world.Queue.Dead) != 2 {
+	if _, found := world.Store.Read("payments", "acme|p1", &stored); !found {
+		test.Fatal("the payment is missing")
+	}
+	if stored["status"] != "refunded" || len(world.Queue.Dead) != 2 {
 		test.Fatalf("status %s, %d dead letters", stored["status"], len(world.Queue.Dead))
 	}
 	// A payment that is missing for now is retried, then dead-lettered at the attempt limit.

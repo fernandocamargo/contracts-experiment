@@ -11,7 +11,7 @@ import (
 	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
 )
 
-// The read model, through the whole service: events in any order and repeated give one view, in order.
+// TestTheViewAppliesEventsOnceAndInOrder checks how the full service handles repeated and out-of-order events.
 func TestTheViewAppliesEventsOnceAndInOrder(test *testing.T) {
 	world := memory.NewWorld()
 	whole := service.NewService(world.Dependencies())
@@ -22,14 +22,18 @@ func TestTheViewAppliesEventsOnceAndInOrder(test *testing.T) {
 		{Customer: "ana", Sequence: 4, OrderID: "o2", Status: "placed", Total: 20},
 	}
 	for index, event := range events {
-		check.Deliver(test, whole, "order.events", platform.Message{ID: "m" + string(rune('a'+index)), Tenant: "acme", Body: check.Body(test, event)})
+		if err := check.Deliver(test, whole, "order.events", platform.Message{ID: "m" + string(rune('a'+index)), Tenant: "acme", Body: check.Body(test, event)}); err != nil {
+			test.Fatal(err)
+		}
 	}
 	answer := check.Request(test, whole, "GET", "/customers/ana/orders", "token-ana", nil)
 	orders := answer.Body["orders"].([]any)
 	if answer.Status != http.StatusOK || len(orders) != 1 || orders[0].(map[string]any)["status"] != "paid" {
 		test.Fatalf("the view before event 3: %d %s", answer.Status, answer.Raw)
 	}
-	check.Deliver(test, whole, "order.events", platform.Message{ID: "m9", Tenant: "acme", Body: check.Body(test, customerorders.Event{Customer: "ana", Sequence: 3, OrderID: "o1", Status: "shipped", Total: 50})})
+	if err := check.Deliver(test, whole, "order.events", platform.Message{ID: "m9", Tenant: "acme", Body: check.Body(test, customerorders.Event{Customer: "ana", Sequence: 3, OrderID: "o1", Status: "shipped", Total: 50})}); err != nil {
+		test.Fatal(err)
+	}
 	answer = check.Request(test, whole, "GET", "/customers/ana/orders", "token-ana", nil)
 	if orders = answer.Body["orders"].([]any); len(orders) != 2 || orders[0].(map[string]any)["status"] != "shipped" {
 		test.Fatalf("the view after event 3: %s", answer.Raw)

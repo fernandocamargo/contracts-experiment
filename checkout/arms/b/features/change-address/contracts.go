@@ -28,7 +28,7 @@ type Output struct {
 	Address platform.Address `json:"address"`
 }
 
-// Validate: every line of the address.
+// Validate checks every line of the address.
 func Validate(input Input) error {
 	switch {
 	case input.Address.Line1 == "":
@@ -41,7 +41,7 @@ func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: only the order's owner.
+// Authorize allows only the order's owner.
 func Authorize(caller platform.Identity, resource Resource, input Input) error {
 	if resource.Owner != caller.UserID {
 		return factory.Forbidden("only the order's owner may change its address")
@@ -49,7 +49,7 @@ func Authorize(caller platform.Identity, resource Resource, input Input) error {
 	return nil
 }
 
-// Apply: a shipped order keeps its address.
+// Apply changes the address only before the order ships.
 func Apply(ctx context.Context, env factory.Env, resource Resource, input Input) (Resource, Output, error) {
 	if resource.Status == "shipped" {
 		return resource, Output{}, factory.Conflict("the order has shipped")

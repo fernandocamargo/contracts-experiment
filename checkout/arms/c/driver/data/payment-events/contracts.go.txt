@@ -20,7 +20,7 @@ type payment struct {
 	Status string `json:"status"`
 }
 
-// Identify: the provider's event id.
+// Identify returns the provider's event ID.
 func Identify(event Event) string {
 	return event.ID
 }

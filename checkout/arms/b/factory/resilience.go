@@ -2,9 +2,10 @@ package factory
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"math/rand"
+	"math/big"
 	"sync"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 
 // ---- Circuit breaker (rule 14) --------------------------------------------------------------------------------
 
-// ErrBreakerOpen: the breaker is open, so the call fails at once.
+// ErrBreakerOpen means the breaker is open, so the call fails at once.
 var ErrBreakerOpen = errors.New("circuit breaker open")
 
 // Breaker opens after Failures failures in a row, fails at once while open, and lets one trial call through after
@@ -110,7 +111,7 @@ func Call[T any](ctx context.Context, runtime *Runtime, policy Policy, transient
 	wait := policy.Base
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return zero, fmt.Errorf("%w: %v", platform.ErrTimeout, err)
+			return zero, fmt.Errorf("%w: %w", platform.ErrTimeout, err)
 		}
 		// Inside a saga, each attempt gets the time that is left, never a new timeout (rule 26).
 		limit := policy.Timeout
@@ -133,7 +134,7 @@ func Call[T any](ctx context.Context, runtime *Runtime, policy Policy, transient
 		}
 		result, err := call(attemptCtx)
 		if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			err = fmt.Errorf("%w: %v", platform.ErrTimeout, err)
+			err = fmt.Errorf("%w: %w", platform.ErrTimeout, err)
 		}
 		cancel()
 		retryable := err != nil && transient(err)
@@ -151,13 +152,17 @@ func Call[T any](ctx context.Context, runtime *Runtime, policy Policy, transient
 		}
 		// Jitter: a random part of up to half the wait, so many callers do not retry in step.
 		if delay > 0 {
-			delay += time.Duration(rand.Int63n(int64(delay)/2 + 1))
+			jitter, randomError := rand.Int(rand.Reader, big.NewInt(int64(delay)/2+1))
+			// A random reader failure leaves the base wait in place.
+			if randomError == nil {
+				delay += time.Duration(jitter.Int64())
+			}
 		}
 		if bounded && runtime.Deps.Clock.Now().Add(delay).After(deadline) {
 			return zero, errDeadline
 		}
 		if err := runtime.Deps.Clock.Sleep(ctx, delay); err != nil {
-			return zero, fmt.Errorf("%w: %v", platform.ErrTimeout, err)
+			return zero, fmt.Errorf("%w: %w", platform.ErrTimeout, err)
 		}
 		wait *= 2
 	}

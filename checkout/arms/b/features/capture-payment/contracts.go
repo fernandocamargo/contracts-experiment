@@ -36,7 +36,7 @@ type Output struct {
 
 var currency = regexp.MustCompile(`^[A-Z]{3}$`)
 
-// Validate: a positive amount in a three-letter currency.
+// Validate requires a positive amount in a three-letter currency.
 func Validate(input Input) error {
 	if input.Amount <= 0 {
 		return platform.FieldError{Field: "amount", Message: "must be more than 0"}
@@ -47,7 +47,7 @@ func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: the payment's owner, or support staff.
+// Authorize allows the payment's owner or support staff.
 func Authorize(caller platform.Identity, resource Resource, input Input) error {
 	if caller.Has("support") || resource.Owner == caller.UserID {
 		return nil
@@ -55,7 +55,7 @@ func Authorize(caller platform.Identity, resource Resource, input Input) error {
 	return factory.Forbidden("only the payment's owner or support may capture it")
 }
 
-// Same: the same payment and amount is the same capture.
+// Same treats the same payment and amount as the same capture.
 func Same(input Input) any {
 	return input
 }
@@ -82,7 +82,7 @@ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input)
 	return Output{PaymentID: resource.ID, Receipt: receipt.ID, Status: "captured"}, nil
 }
 
-// Transient: the provider's outages and timeouts may pass; a refusal never does.
+// Transient allows retries for provider outages and timeouts. A refusal is final.
 func Transient(err error) bool {
 	return errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)
 }

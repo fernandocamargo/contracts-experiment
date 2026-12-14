@@ -33,7 +33,7 @@ func Request(test *testing.T, service platform.Service, method string, path stri
 		}
 		reader = bytes.NewReader(encoded)
 	}
-	request := httptest.NewRequest(method, path, reader)
+	request := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -43,6 +43,7 @@ func Request(test *testing.T, service platform.Service, method string, path stri
 	recorder := httptest.NewRecorder()
 	service.HTTP.ServeHTTP(recorder, request)
 	answer := Answer{Status: recorder.Code, Header: recorder.Header(), Raw: recorder.Body.String()}
+	// Tests can inspect the status, headers, and raw body even when the response has no JSON object.
 	_ = json.Unmarshal(recorder.Body.Bytes(), &answer.Body)
 	return answer
 }

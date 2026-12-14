@@ -31,12 +31,12 @@ type Output struct {
 	Orders []Line `json:"orders"`
 }
 
-// Validate: nothing to check beyond the path.
+// Validate requires no checks beyond the path.
 func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: the customer, or support staff.
+// Authorize allows the customer or support staff.
 func Authorize(caller platform.Identity, resource Resource, input Input) error {
 	if caller.Has("support") || caller.UserID == resource.Customer {
 		return nil

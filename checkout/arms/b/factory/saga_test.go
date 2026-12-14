@@ -2,9 +2,11 @@ package factory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -177,8 +179,10 @@ func (fixture *fixture) restart(test *testing.T) error {
 	return fixture.runtime.Recover(context.Background())
 }
 
-func (fixture *fixture) run(ctx context.Context, tenant string, key string) (int, string, error) {
-	status, body, err := fixture.runner.Run(ctx, tenant, key, "fingerprint", placement{SKU: "sku-1", Quantity: 2})
+const fixtureKey = "k1"
+
+func (fixture *fixture) run(ctx context.Context, tenant string) (int, string, error) {
+	status, body, err := fixture.runner.Run(ctx, tenant, fixtureKey, "fingerprint", placement{SKU: "sku-1", Quantity: 2})
 	return status, string(body), err
 }
 
@@ -188,10 +192,41 @@ func crashes(work func()) (crashed bool) {
 	return false
 }
 
-func (fixture *fixture) status(tenant string, key string) sagaRecord {
+func (fixture *fixture) status(tenant string) sagaRecord {
 	var record sagaRecord
-	fixture.world.Store.Read(sagaTable, tenant+"|place-order/"+key, &record)
+	fixture.world.Store.Read(sagaTable, tenant+"|place-order/"+fixtureKey, &record)
 	return record
+}
+
+func TestSagaEndpointPreservesJSONAnswerBytesOnReplay(test *testing.T) {
+	world := memory.NewWorld()
+	service := Build(world.Dependencies(), func(runtime *Runtime, service *Service) error {
+		return ServeSaga(runtime, service, SagaEndpoint[struct{}, struct{}, json.RawMessage]{
+			Name:     "answer",
+			Route:    "POST /answer",
+			Deadline: time.Second,
+			Validate: func(struct{}) error { return nil },
+			Authorize: func(platform.Identity, struct{}) error {
+				return nil
+			},
+			Begin: func(platform.Identity, struct{}) struct{} { return struct{}{} },
+			Steps: []Step[struct{}]{{Name: "prepare", Do: func(context.Context, *struct{}) error { return nil }}},
+			Finish: func(context.Context, Env, string, struct{}) (json.RawMessage, error) {
+				return json.RawMessage(" { \"text\" : \"<>&\u2028\u2029\", \"number\" : 1e+02 } "), nil
+			},
+		})
+	})
+	const expected = `{"text":"\u003c\u003e\u0026\u2028\u2029","number":1e+02}` + "\n"
+	for range 2 {
+		request := httptest.NewRequestWithContext(test.Context(), http.MethodPost, "/answer", nil)
+		request.Header.Set("Authorization", "Bearer token-ana")
+		request.Header.Set("Idempotency-Key", fixtureKey)
+		reply := httptest.NewRecorder()
+		service.HTTP.ServeHTTP(reply, request)
+		if reply.Code != http.StatusCreated || reply.Header().Get("Content-Type") != "application/json" || reply.Body.String() != expected {
+			test.Fatalf("status %d, headers %v, body %q", reply.Code, reply.Header(), reply.Body.String())
+		}
+	}
 }
 
 // ---- The graph --------------------------------------------------------------------------------------------------
@@ -238,11 +273,11 @@ func TestTheSagaCompletesAndRunsIndependentStepsInParallel(test *testing.T) {
 		})
 	}
 	ctx := platform.WithTrace(context.Background(), "trace-1")
-	status, body, err := fixture.run(ctx, "acme", "k1")
+	status, body, err := fixture.run(ctx, "acme")
 	if err != nil || status != http.StatusCreated {
 		test.Fatalf("got %d %s %v", status, body, err)
 	}
-	record := fixture.status("acme", "k1")
+	record := fixture.status("acme")
 	if record.Status != sagaCompleted || len(record.Done) != 5 || record.Done[3] != "authorize" || record.Done[4] != "label" {
 		test.Fatalf("record: %+v", record)
 	}
@@ -268,7 +303,7 @@ func TestTheSameKeyRunsTheSagaOnce(test *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			_, body, err := fixture.run(context.Background(), "acme", "k1")
+			_, body, err := fixture.run(context.Background(), "acme")
 			if err != nil {
 				test.Error(err)
 			}
@@ -284,7 +319,7 @@ func TestTheSameKeyRunsTheSagaOnce(test *testing.T) {
 			test.Fatalf("different answers: %s and %s", body, bodies[0])
 		}
 	}
-	_, _, err := fixture.runner.Run(context.Background(), "acme", "k1", "another", placement{SKU: "sku-9"})
+	_, _, err := fixture.runner.Run(context.Background(), "acme", fixtureKey, "another", placement{SKU: "sku-9"})
 	if !errors.Is(err, ErrDifferentRequest) {
 		test.Fatalf("a different request with the same key: %v", err)
 	}
@@ -293,7 +328,7 @@ func TestTheSameKeyRunsTheSagaOnce(test *testing.T) {
 func TestTheSameKeyInTwoTenantsIsTwoSagasWithTheirOwnStepKeys(test *testing.T) {
 	fixture := newFixture(test, nil)
 	for _, tenant := range []string{"acme", "globex"} {
-		if _, _, err := fixture.run(context.Background(), tenant, "k1"); err != nil {
+		if _, _, err := fixture.run(context.Background(), tenant); err != nil {
 			test.Fatal(err)
 		}
 	}
@@ -301,7 +336,7 @@ func TestTheSameKeyInTwoTenantsIsTwoSagasWithTheirOwnStepKeys(test *testing.T) {
 	for _, call := range fixture.world.Provider.Calls {
 		keys[call.Key] = true
 	}
-	if len(keys) != 2 || fixture.status("acme", "k1").ID == fixture.status("globex", "k1").ID {
+	if len(keys) != 2 || fixture.status("acme").ID == fixture.status("globex").ID {
 		test.Fatalf("the tenants share a saga or a payment key: %v", keys)
 	}
 }
@@ -324,20 +359,20 @@ func TestAFailureAtEachStepUndoesTheDoneStepsInReverseOnce(test *testing.T) {
 		test.Run(each.step, func(test *testing.T) {
 			fixture := newFixture(test, nil)
 			each.fail(fixture.world)
-			_, _, err := fixture.run(context.Background(), "acme", "k1")
+			_, _, err := fixture.run(context.Background(), "acme")
 			if status, _ := Answer(err); status != http.StatusUnprocessableEntity {
 				test.Fatalf("got %v", err)
 			}
 			if got := fixture.hooks.undone(); !slices.Equal(got, each.undone) {
 				test.Fatalf("undone %v, want %v", got, each.undone)
 			}
-			record := fixture.status("acme", "k1")
+			record := fixture.status("acme")
 			if record.Status != sagaCompensated || fixture.world.Store.Count("orders") != 0 || len(fixture.world.Queue.On("order.placed")) != 0 {
 				test.Fatalf("record %+v", record)
 			}
 			// A repeat gives the same failure, and runs nothing again.
 			calls := len(fixture.world.Provider.Calls) + len(fixture.world.Inventory.Calls)
-			_, _, again := fixture.run(context.Background(), "acme", "k1")
+			_, _, again := fixture.run(context.Background(), "acme")
 			if again == nil || again.Error() != err.Error() || len(fixture.world.Provider.Calls)+len(fixture.world.Inventory.Calls) != calls {
 				test.Fatalf("the repeat: %v", again)
 			}
@@ -351,7 +386,7 @@ func TestAFailureAtEachStepUndoesTheDoneStepsInReverseOnce(test *testing.T) {
 func TestAFailedFinishUndoesEveryStep(test *testing.T) {
 	fixture := newFixture(test, nil)
 	fixture.world.Store.FailWrites("orders", true)
-	_, _, err := fixture.run(context.Background(), "acme", "k1")
+	_, _, err := fixture.run(context.Background(), "acme")
 	if err == nil {
 		test.Fatal("the saga succeeded without its order")
 	}
@@ -366,7 +401,7 @@ func TestAFailedFinishUndoesEveryStep(test *testing.T) {
 func TestATransientFailureIsRetriedInsideTheStep(test *testing.T) {
 	fixture := newFixture(test, nil)
 	fixture.world.Provider.Errors = []error{platform.ErrUnavailable, platform.ErrTimeout}
-	if _, _, err := fixture.run(context.Background(), "acme", "k1"); err != nil {
+	if _, _, err := fixture.run(context.Background(), "acme"); err != nil {
 		test.Fatal(err)
 	}
 	if count := fixture.world.Provider.Count("authorize", ""); count != 3 || len(fixture.hooks.undone()) != 0 {
@@ -386,7 +421,7 @@ func TestATransientFailureIsRetriedInsideTheStep(test *testing.T) {
 func TestTheDeadlineStopsTheSagaAndUndoesIt(test *testing.T) {
 	fixture := newFixture(test, nil)
 	fixture.hooks.set("after:authorize", func() { fixture.world.Clock.Advance(11 * time.Second) })
-	_, _, err := fixture.run(context.Background(), "acme", "k1")
+	_, _, err := fixture.run(context.Background(), "acme")
 	if status, _ := Answer(err); status != http.StatusServiceUnavailable {
 		test.Fatalf("got %v", err)
 	}
@@ -410,7 +445,7 @@ func TestRetriesStopAtTheSagaDeadline(test *testing.T) {
 	}
 	fixture.world.Provider.Always = platform.ErrUnavailable
 	start := fixture.world.Clock.Now()
-	_, _, err = runner.Run(context.Background(), "acme", "k1", "f", placement{SKU: "sku-1", Quantity: 1})
+	_, _, err = runner.Run(context.Background(), "acme", fixtureKey, "f", placement{SKU: "sku-1", Quantity: 1})
 	if status, _ := Answer(err); status != http.StatusServiceUnavailable {
 		test.Fatalf("got %v", err)
 	}
@@ -440,16 +475,19 @@ func TestACrashAtEachPointIsFinishedByRecoverWithoutASecondEffect(test *testing.
 					}
 				})
 				ctx := platform.WithTrace(context.Background(), "trace-crash")
-				if !crashes(func() { fixture.run(ctx, "acme", "k1") }) {
+				if !crashes(func() {
+					// This test checks for a panic from the crash hook.
+					_, _, _ = fixture.run(ctx, "acme")
+				}) {
 					test.Fatal("no crash")
 				}
-				if fixture.status("acme", "k1").Status != sagaRunning {
-					test.Fatalf("after the crash: %+v", fixture.status("acme", "k1"))
+				if fixture.status("acme").Status != sagaRunning {
+					test.Fatalf("after the crash: %+v", fixture.status("acme"))
 				}
 				if err := fixture.restart(test); err != nil {
 					test.Fatal(err)
 				}
-				record := fixture.status("acme", "k1")
+				record := fixture.status("acme")
 				if record.Status != sagaCompleted || fixture.world.Store.Count("orders") != 1 || len(fixture.world.Queue.On("order.placed")) != 1 {
 					test.Fatalf("after recovery: %+v", record)
 				}
@@ -467,7 +505,7 @@ func TestACrashAtEachPointIsFinishedByRecoverWithoutASecondEffect(test *testing.
 					}
 				}
 				// The client sees the stored answer.
-				status, _, err := fixture.run(context.Background(), "acme", "k1")
+				status, _, err := fixture.run(context.Background(), "acme")
 				if err != nil || status != http.StatusCreated || fixture.world.Provider.Count("authorize", "") > 2 {
 					test.Fatalf("the repeat after recovery: %d %v", status, err)
 				}
@@ -485,11 +523,14 @@ func TestACrashDuringTheUndosIsFinishedByRecoverWithEachUndoOnce(test *testing.T
 			panic("crash")
 		}
 	})
-	if !crashes(func() { fixture.run(context.Background(), "acme", "k1") }) {
+	if !crashes(func() {
+		// This test checks for a panic from the crash hook.
+		_, _, _ = fixture.run(context.Background(), "acme")
+	}) {
 		test.Fatal("no crash")
 	}
-	if fixture.status("acme", "k1").Status != sagaCompensating {
-		test.Fatalf("after the crash: %+v", fixture.status("acme", "k1"))
+	if fixture.status("acme").Status != sagaCompensating {
+		test.Fatalf("after the crash: %+v", fixture.status("acme"))
 	}
 	if err := fixture.restart(test); err != nil {
 		test.Fatal(err)
@@ -504,15 +545,18 @@ func TestACrashDuringTheUndosIsFinishedByRecoverWithEachUndoOnce(test *testing.T
 			voids[call.Key] = true
 		}
 	}
-	if len(voids) != 1 || fixture.status("acme", "k1").Status != sagaCompensated {
-		test.Fatalf("voids %v, record %+v", voids, fixture.status("acme", "k1"))
+	if len(voids) != 1 || fixture.status("acme").Status != sagaCompensated {
+		test.Fatalf("voids %v, record %+v", voids, fixture.status("acme"))
 	}
 }
 
 func TestRecoverUndoesARunWhoseDeadlinePassedDuringTheCrash(test *testing.T) {
 	fixture := newFixture(test, nil)
 	fixture.hooks.set("before:label", func() { panic("crash") })
-	if !crashes(func() { fixture.run(context.Background(), "acme", "k1") }) {
+	if !crashes(func() {
+		// This test checks for a panic from the crash hook.
+		_, _, _ = fixture.run(context.Background(), "acme")
+	}) {
 		test.Fatal("no crash")
 	}
 	fixture.hooks.set("before:label", nil)
@@ -520,8 +564,8 @@ func TestRecoverUndoesARunWhoseDeadlinePassedDuringTheCrash(test *testing.T) {
 	if err := fixture.restart(test); err != nil {
 		test.Fatal(err)
 	}
-	if fixture.world.Carrier.Count("label", "") != 0 || fixture.status("acme", "k1").Status != sagaCompensated {
-		test.Fatalf("record %+v", fixture.status("acme", "k1"))
+	if fixture.world.Carrier.Count("label", "") != 0 || fixture.status("acme").Status != sagaCompensated {
+		test.Fatalf("record %+v", fixture.status("acme"))
 	}
 	if got := fixture.hooks.undone(); !slices.Equal(got, []string{"authorize", "reserve"}) {
 		test.Fatalf("undone %v", got)
@@ -532,19 +576,19 @@ func TestAnUndoThatKeepsFailingIsRetriedByRecoverAndDoneUndosDoNotRunAgain(test 
 	fixture := newFixture(test, nil)
 	fixture.world.Carrier.Always = platform.ErrRejected
 	fixture.world.Inventory.Errors = []error{nil, platform.ErrUnavailable, platform.ErrUnavailable, platform.ErrUnavailable} // the reservation, then three failed releases
-	_, _, err := fixture.run(context.Background(), "acme", "k1")
+	_, _, err := fixture.run(context.Background(), "acme")
 	if status, _ := Answer(err); status != http.StatusUnprocessableEntity {
 		test.Fatalf("the client's answer is the saga's failure, not the undo's: %v", err)
 	}
-	if fixture.status("acme", "k1").Status != sagaCompensating || fixture.world.Provider.Count("void", "") != 1 {
-		test.Fatalf("record %+v", fixture.status("acme", "k1"))
+	if fixture.status("acme").Status != sagaCompensating || fixture.world.Provider.Count("void", "") != 1 {
+		test.Fatalf("record %+v", fixture.status("acme"))
 	}
 	if err := fixture.restart(test); err != nil {
 		test.Fatal(err)
 	}
 	// The void was stored as done before the release failed: recovery runs the release only.
-	if fixture.status("acme", "k1").Status != sagaCompensated || fixture.world.Provider.Count("void", "") != 1 || fixture.world.Inventory.Count("release", "") != 4 {
-		test.Fatalf("voids %d, releases %d, record %+v", fixture.world.Provider.Count("void", ""), fixture.world.Inventory.Count("release", ""), fixture.status("acme", "k1"))
+	if fixture.status("acme").Status != sagaCompensated || fixture.world.Provider.Count("void", "") != 1 || fixture.world.Inventory.Count("release", "") != 4 {
+		test.Fatalf("voids %d, releases %d, record %+v", fixture.world.Provider.Count("void", ""), fixture.world.Inventory.Count("release", ""), fixture.status("acme"))
 	}
 	if err := fixture.restart(test); err != nil || fixture.world.Inventory.Count("release", "") != 4 {
 		test.Fatal("a second recovery undid again")
@@ -556,26 +600,29 @@ func TestTheUndosFinishWhenTheClientGoesAway(test *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fixture.hooks.set("after:authorize", cancel)
-	_, _, err := fixture.run(ctx, "acme", "k1")
+	_, _, err := fixture.run(ctx, "acme")
 	if err == nil {
 		test.Fatal("the saga went on after its request ended")
 	}
-	if got := fixture.hooks.undone(); !slices.Equal(got, []string{"authorize", "reserve"}) || fixture.status("acme", "k1").Status != sagaCompensated {
-		test.Fatalf("undone %v, record %+v", got, fixture.status("acme", "k1"))
+	if got := fixture.hooks.undone(); !slices.Equal(got, []string{"authorize", "reserve"}) || fixture.status("acme").Status != sagaCompensated {
+		test.Fatalf("undone %v, record %+v", got, fixture.status("acme"))
 	}
 }
 
 func TestRecoverUndoesARunThatCrashedInFinishAfterItsDeadline(test *testing.T) {
 	fixture := newFixture(test, func(context.Context, platform.Tx, string, placement) (int, any, error) { panic("crash") })
-	if !crashes(func() { fixture.run(context.Background(), "acme", "k1") }) {
+	if !crashes(func() {
+		// This test checks for a panic from the crash hook.
+		_, _, _ = fixture.run(context.Background(), "acme")
+	}) {
 		test.Fatal("no crash")
 	}
 	fixture.world.Clock.Advance(time.Minute)
 	if err := fixture.restart(test); err != nil {
 		test.Fatal(err)
 	}
-	if fixture.status("acme", "k1").Status != sagaCompensated || fixture.world.Store.Count("orders") != 0 {
-		test.Fatalf("record %+v", fixture.status("acme", "k1"))
+	if fixture.status("acme").Status != sagaCompensated || fixture.world.Store.Count("orders") != 0 {
+		test.Fatalf("record %+v", fixture.status("acme"))
 	}
 	if got := fixture.hooks.undone(); !slices.Equal(got, []string{"label", "authorize", "reserve"}) {
 		test.Fatalf("undone %v", got)
@@ -615,7 +662,10 @@ func TestRecoverFindsRunsInEveryTenantAndKeepsThemApart(test *testing.T) {
 		}
 	})
 	for _, tenant := range []string{"acme", "globex"} {
-		if !crashes(func() { fixture.run(context.Background(), tenant, "k1") }) {
+		if !crashes(func() {
+			// This test checks for a panic from the crash hook.
+			_, _, _ = fixture.run(context.Background(), tenant)
+		}) {
 			test.Fatal("no crash")
 		}
 	}
@@ -624,7 +674,7 @@ func TestRecoverFindsRunsInEveryTenantAndKeepsThemApart(test *testing.T) {
 		test.Fatal(err)
 	}
 	for _, tenant := range []string{"acme", "globex"} {
-		record := fixture.status(tenant, "k1")
+		record := fixture.status(tenant)
 		var order placement
 		if _, found := fixture.world.Store.Read("orders", tenant+"|"+record.ID, &order); record.Status != sagaCompleted || record.Tenant != tenant || !found {
 			test.Fatalf("%s: %+v", tenant, record)

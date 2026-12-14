@@ -93,7 +93,9 @@ type totals struct {
 
 func add(current totals, event Event) (totals, error) {
 	var amount int64
-	_ = json.Unmarshal(event.Body, &amount)
+	if err := json.Unmarshal(event.Body, &amount); err != nil {
+		return totals{}, err
+	}
 	return totals{current.Orders + 1, current.Spent + amount}, nil
 }
 
@@ -107,14 +109,19 @@ func TestProjectionAppliesEventsOnceAndInOrderAndAReplayGivesTheSameView(test *t
 			}
 		}
 		var result totals
-		_ = store.Transaction(context.Background(), func(tx platform.Tx) error {
+		if err := store.Transaction(context.Background(), func(tx platform.Tx) error {
 			value, applied, err := Read[totals](tx, "spend", "ana")
+			if err != nil {
+				return err
+			}
 			if applied != 3 {
 				test.Fatalf("applied %d", applied)
 			}
 			result = value
-			return err
-		})
+			return nil
+		}); err != nil {
+			test.Fatal(err)
+		}
 		return result
 	}
 	first, replay := build(), build()

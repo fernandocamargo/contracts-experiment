@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,15 +13,15 @@ func TestManifestIncludesOptionalSlotsWithoutReadingContracts(t *testing.T) {
 	root := t.TempDir()
 	feature(t, root, "consume", `{"kind":"consumer","topic":"events"}`, "invalid Go")
 	dir := filepath.Join(root, "features")
-	if err := os.Mkdir(filepath.Join(dir, "request"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Clean(filepath.Join(dir, "request")), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	got, err := slotsManifest([]string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	var bodies []string
+	names := make([]string, 0, len(got[0].Slots))
+	bodies := make([]string, 0, len(got[0].Slots))
 	for _, slot := range got[0].Slots {
 		names = append(names, slot.Name)
 		bodies = append(bodies, slot.Stub)
@@ -39,7 +40,7 @@ func TestManifestIncludesOptionalSlotsWithoutReadingContracts(t *testing.T) {
 	if _, err := json.Marshal(got); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "consume", "zz_generated.go")); !os.IsNotExist(err) {
+	if _, statError := os.Stat(filepath.Clean(filepath.Join(dir, "consume", "zz_generated.go"))); !errors.Is(statError, os.ErrNotExist) {
 		t.Fatal("manifest generated a file")
 	}
 }
@@ -73,8 +74,8 @@ func TestSelectedFolderCanBeNamedFeatures(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Kind != "http" {
 		t.Fatalf("%+v: %v", got, err)
 	}
-	if err := os.Remove(filepath.Join(path, "feature.json")); err != nil {
-		t.Fatal(err)
+	if removalError := os.Remove(filepath.Clean(filepath.Join(path, "feature.json"))); removalError != nil {
+		t.Fatal(removalError)
 	}
 	got, err = slotsManifest([]string{path})
 	if err != nil || len(got) != 1 || got[0].Feature != nil {

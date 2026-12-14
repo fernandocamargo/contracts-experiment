@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -54,10 +55,10 @@ func slotsManifest(paths []string) ([]manifestFolder, error) {
 	for _, dir := range dirs {
 		entry := manifestFolder{Folder: filepath.ToSlash(filepath.Clean(dir)), Types: []manifestType{}, Slots: []manifestSlot{}, Groups: [][]string{}}
 		path := filepath.Join(dir, "feature.json")
-		raw, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			if _, err := os.Stat(dir); err != nil {
-				return nil, err
+		raw, err := os.ReadFile(filepath.Clean(path))
+		if errors.Is(err, os.ErrNotExist) {
+			if _, directoryError := os.Stat(filepath.Clean(dir)); directoryError != nil {
+				return nil, directoryError
 			}
 			manifest = append(manifest, entry)
 			continue

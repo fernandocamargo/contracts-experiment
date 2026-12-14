@@ -114,7 +114,7 @@ type Endpoint[I, R, O any] struct {
 	Optional  func(ctx context.Context, services Services, resource R, input I, output *O) error
 }
 
-// ErrStale: the caller's version is not the current one (rule 7).
+// ErrStale means the caller's version is not the current one (rule 7).
 var ErrStale = Status{http.StatusPreconditionFailed, "the resource changed; read it again"}
 
 // Serve registers the endpoint.
@@ -157,11 +157,11 @@ func (endpoint Endpoint[I, R, O]) check() error {
 	case works != 1:
 		return errors.New("exactly one of Steps, Apply, Claim and Process is needed")
 	case endpoint.Validate == nil || endpoint.Authorize == nil:
-		return errors.New("Validate and Authorize are needed")
+		return errors.New("the Validate and Authorize contracts are needed")
 	case (endpoint.Apply != nil || endpoint.Claim != nil) && (endpoint.Resource == nil || endpoint.Resource.Table == ""):
-		return errors.New("Apply and Claim change a resource: feature.json needs a resource with a table")
+		return errors.New("to change a resource with Apply or Claim, feature.json needs a resource with a table")
 	case endpoint.Process != nil && (endpoint.Capacity == nil || endpoint.Capacity.Waiting < 1 || endpoint.Resource != nil || endpoint.Idempotent):
-		return errors.New("Process needs a capacity, and no resource or idempotency")
+		return errors.New("a Process endpoint needs a capacity, and no resource or idempotency")
 	case endpoint.Optional != nil && endpoint.Idempotent:
 		return errors.New("an idempotent feature stores its answer, so it cannot leave optional parts out")
 	case endpoint.Resource != nil && endpoint.Resource.Param == "":
@@ -177,37 +177,37 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 		return Fail(writer, err)
 	}
 	*caller = identity
-	if err := Require(identity, endpoint.Roles); err != nil {
-		return Fail(writer, err)
+	if roleError := Require(identity, endpoint.Roles); roleError != nil {
+		return Fail(writer, roleError)
 	}
 	if limiter != nil {
-		if err := limiter.Allow(identity); err != nil {
-			return Fail(writer, err)
+		if allowanceError := limiter.Allow(identity); allowanceError != nil {
+			return Fail(writer, allowanceError)
 		}
 	}
 	var input I
 	if request.Method == http.MethodPost || request.Method == http.MethodPut || request.Method == http.MethodPatch {
-		if _, err := Decode(request, &input); err != nil {
-			return Fail(writer, err)
+		if _, decodeError := Decode(request, &input); decodeError != nil {
+			return Fail(writer, decodeError)
 		}
 	}
 	if endpoint.Bind != nil {
-		if err := endpoint.Bind(&input, request); err != nil {
-			return Fail(writer, err)
+		if bindError := endpoint.Bind(&input, request); bindError != nil {
+			return Fail(writer, bindError)
 		}
 	}
-	if err := endpoint.Validate(input); err != nil {
-		return Fail(writer, err)
+	if validationError := endpoint.Validate(input); validationError != nil {
+		return Fail(writer, validationError)
 	}
 	if endpoint.Resource == nil {
 		var none R
-		if err := endpoint.Authorize(identity, none, input); err != nil {
-			return Fail(writer, err)
+		if authorizationError := endpoint.Authorize(identity, none, input); authorizationError != nil {
+			return Fail(writer, authorizationError)
 		}
 	}
 	if workers != nil {
-		if err := workers.Submit(job[I]{traceID: platform.TraceID(ctx), caller: identity, input: input}); err != nil {
-			return Fail(writer, err)
+		if submissionError := workers.Submit(job[I]{traceID: platform.TraceID(ctx), caller: identity, input: input}); submissionError != nil {
+			return Fail(writer, submissionError)
 		}
 		Reply(writer, http.StatusAccepted, map[string]bool{"accepted": true})
 		return http.StatusAccepted
@@ -228,23 +228,23 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 		if source := endpoint.Resource; source != nil {
 			key := request.PathValue(source.Param)
 			if endpoint.Claim != nil {
-				if err := raw.Lock(source.Table, key); err != nil {
-					return 0, nil, err
+				if lockError := raw.Lock(source.Table, key); lockError != nil {
+					return 0, nil, lockError
 				}
 			}
-			var err error
+			var loadError error
 			if source.Table != "" {
-				current, err = raw.Get(source.Table, key, &resource)
+				current, loadError = raw.Get(source.Table, key, &resource)
 			} else {
-				resource, current, err = Read[R](raw, source.View, key)
+				resource, current, loadError = Read[R](raw, source.View, key)
 			}
-			if errors.Is(err, platform.ErrNotFound) {
+			if errors.Is(loadError, platform.ErrNotFound) {
 				return 0, nil, NotFound("not found")
-			} else if err != nil {
-				return 0, nil, err
+			} else if loadError != nil {
+				return 0, nil, loadError
 			}
-			if err := endpoint.Authorize(identity, resource, input); err != nil {
-				return 0, nil, err
+			if authorizationError := endpoint.Authorize(identity, resource, input); authorizationError != nil {
+				return 0, nil, authorizationError
 			}
 			version, loaded = current, resource
 			switch {
@@ -252,32 +252,34 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 				if current != expected {
 					return 0, nil, ErrStale
 				}
-				next, result, err := endpoint.Apply(ctx, env, resource, input)
-				if err != nil {
-					return 0, nil, err
+				next, result, applyError := endpoint.Apply(ctx, env, resource, input)
+				if applyError != nil {
+					return 0, nil, applyError
 				}
-				if version, err = raw.Put(source.Table, key, next, current); errors.Is(err, platform.ErrConflict) {
+				var writeError error
+				if version, writeError = raw.Put(source.Table, key, next, current); errors.Is(writeError, platform.ErrConflict) {
 					return 0, nil, ErrStale
-				} else if err != nil {
-					return 0, nil, err
+				} else if writeError != nil {
+					return 0, nil, writeError
 				}
 				output = result
 				return endpoint.Status, result, nil
 			case endpoint.Claim != nil:
-				next, result, err := endpoint.Claim(ctx, env, resource, input)
-				if err != nil {
-					return 0, nil, err
+				next, result, claimError := endpoint.Claim(ctx, env, resource, input)
+				if claimError != nil {
+					return 0, nil, claimError
 				}
-				if version, err = raw.Put(source.Table, key, next, platform.Any); err != nil {
-					return 0, nil, err
+				var writeError error
+				if version, writeError = raw.Put(source.Table, key, next, platform.Any); writeError != nil {
+					return 0, nil, writeError
 				}
 				output = result
 				return endpoint.Status, result, nil
 			}
 		}
-		result, err := endpoint.Steps(ctx, env, resource, input)
-		if err != nil {
-			return 0, nil, err
+		result, stepsError := endpoint.Steps(ctx, env, resource, input)
+		if stepsError != nil {
+			return 0, nil, stepsError
 		}
 		output = result
 		return endpoint.Status, result, nil
@@ -297,20 +299,21 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 	} else {
 		err = runtime.Deps.Store.Transaction(ctx, func(raw platform.Tx) error {
 			var answer any
-			var err error
-			status, answer, err = work(platform.Scoped(raw, identity.Tenant))
-			if err != nil {
-				return err
+			var workError error
+			status, answer, workError = work(platform.Scoped(raw, identity.Tenant))
+			if workError != nil {
+				return workError
 			}
-			body, err = json.Marshal(answer)
-			return err
+			var encodingError error
+			body, encodingError = json.Marshal(answer)
+			return encodingError
 		})
 		if err != nil {
 			return Fail(writer, endpoint.stale(err))
 		}
 	}
 	if endpoint.Optional != nil {
-		if err := endpoint.Optional(ctx, services, loaded, input, &output); err != nil {
+		if optionalError := endpoint.Optional(ctx, services, loaded, input, &output); optionalError != nil {
 			// The feature answers without the optional part, and says so (rule 15).
 			if body, err = degraded(output); err != nil {
 				return Fail(writer, err)
@@ -324,6 +327,7 @@ func (endpoint Endpoint[I, R, O]) serve(ctx context.Context, runtime *Runtime, s
 	}
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)
+	// The status is already committed, so a write failure cannot change the answer.
 	_, _ = writer.Write(append(body, '\n'))
 	return status
 }
@@ -464,28 +468,28 @@ func (endpoint SagaEndpoint[I, S, O]) serve(ctx context.Context, runtime *Runtim
 		return Fail(writer, err)
 	}
 	*caller = identity
-	if err := Require(identity, endpoint.Roles); err != nil {
-		return Fail(writer, err)
+	if roleError := Require(identity, endpoint.Roles); roleError != nil {
+		return Fail(writer, roleError)
 	}
 	if limiter != nil {
-		if err := limiter.Allow(identity); err != nil {
-			return Fail(writer, err)
+		if allowanceError := limiter.Allow(identity); allowanceError != nil {
+			return Fail(writer, allowanceError)
 		}
 	}
 	var input I
-	if _, err := Decode(request, &input); err != nil {
-		return Fail(writer, err)
+	if _, decodeError := Decode(request, &input); decodeError != nil {
+		return Fail(writer, decodeError)
 	}
 	if endpoint.Bind != nil {
-		if err := endpoint.Bind(&input, request); err != nil {
-			return Fail(writer, err)
+		if bindError := endpoint.Bind(&input, request); bindError != nil {
+			return Fail(writer, bindError)
 		}
 	}
-	if err := endpoint.Validate(input); err != nil {
-		return Fail(writer, err)
+	if validationError := endpoint.Validate(input); validationError != nil {
+		return Fail(writer, validationError)
 	}
-	if err := endpoint.Authorize(identity, input); err != nil {
-		return Fail(writer, err)
+	if authorizationError := endpoint.Authorize(identity, input); authorizationError != nil {
+		return Fail(writer, authorizationError)
 	}
 	same := any(input)
 	if endpoint.Same != nil {
@@ -497,15 +501,14 @@ func (endpoint SagaEndpoint[I, S, O]) serve(ctx context.Context, runtime *Runtim
 	if err != nil {
 		return Fail(writer, err)
 	}
-	writer.Header().Set("Content-Type", "application/json")
-	writer.WriteHeader(status)
-	_, _ = writer.Write(append(body, '\n'))
+	// The saga stores compact, HTML-escaped JSON. Encoding it as a RawMessage only adds the final newline.
+	Reply(writer, status, body)
 	return status
 }
 
 // ---- Consumers and projections -------------------------------------------------------------------------------------
 
-// ErrMalformed: the message's body is not the event the feature expects. It never succeeds, so it goes to the
+// ErrMalformed means the message's body is not the event the feature expects. It never succeeds, so it goes to the
 // dead letter queue at once.
 var ErrMalformed = Status{http.StatusBadRequest, "the message is malformed"}
 

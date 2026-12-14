@@ -20,7 +20,7 @@ type Item struct {
 	Price platform.Money `json:"price"`
 }
 
-// Validate: one to a hundred items, each with a SKU and a price.
+// Validate requires one to a hundred items, each with a SKU and a price.
 func Validate(input Input) error {
 	if len(input.Items) < 1 || len(input.Items) > 100 {
 		return platform.FieldError{Field: "items", Message: "must hold from 1 to 100 items"}
@@ -33,7 +33,7 @@ func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: partners only, which the route's roles already check.
+// Authorize relies on the route's roles to allow only partners.
 func Authorize(caller platform.Identity, input Input) error {
 	return nil
 }

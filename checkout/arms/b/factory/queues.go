@@ -20,7 +20,7 @@ type Consumer struct {
 	Poison   func(err error) bool
 }
 
-// ErrNoTenant: a message without a tenant cannot be handled safely, so it goes to the dead letter queue at once.
+// ErrNoTenant marks a message that goes to the dead letter queue at once because it lacks a tenant.
 var ErrNoTenant = errors.New("the message has no tenant")
 
 // Handler returns the platform handler that the build registers for the topic. For each delivery:
@@ -136,17 +136,17 @@ func Project[V any](tx platform.Tx, table string, event Event, project func(curr
 		}
 		var current V
 		if len(stored.Value) > 0 {
-			if err := json.Unmarshal(stored.Value, &current); err != nil {
-				return err
+			if decodeError := json.Unmarshal(stored.Value, &current); decodeError != nil {
+				return decodeError
 			}
 		}
-		updated, err := project(current, next)
-		if err != nil {
-			return err
+		updated, projectionError := project(current, next)
+		if projectionError != nil {
+			return projectionError
 		}
-		encoded, err := json.Marshal(updated)
-		if err != nil {
-			return err
+		encoded, encodingError := json.Marshal(updated)
+		if encodingError != nil {
+			return encodingError
 		}
 		stored.Value = encoded
 		stored.Applied++

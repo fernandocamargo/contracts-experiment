@@ -23,7 +23,7 @@ type Line struct {
 	Total   int64  `json:"total"`
 }
 
-// Order: one view per customer, in the customer's sequence.
+// Order selects one view per customer and uses the customer's sequence.
 func Order(event Event) (string, int64) {
 	return event.Customer, event.Sequence
 }

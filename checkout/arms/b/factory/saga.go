@@ -185,7 +185,7 @@ func sagaDeadline(ctx context.Context) (time.Time, bool) {
 	return deadline, !deadline.IsZero()
 }
 
-// errDeadline: the saga's deadline has passed, or a wait would pass it.
+// errDeadline means the saga's deadline has passed, or a wait would pass it.
 var errDeadline = fmt.Errorf("%w: the saga's deadline has passed", platform.ErrTimeout)
 
 // lock returns the in-process lock of a key, so two requests with the same key run one saga.
@@ -373,18 +373,18 @@ func (runner *Runner[S]) finish(ctx context.Context, record *sagaRecord) (int, j
 	ctx = context.WithValue(ctx, tenantContext{}, record.Tenant)
 	err = runner.runtime.Deps.Store.Transaction(ctx, func(raw platform.Tx) error {
 		tx := platform.Scoped(raw, record.Tenant)
-		code, body, err := runner.saga.Finish(ctx, tx, record.ID, state)
-		if err != nil {
-			return err
+		code, body, finishError := runner.saga.Finish(ctx, tx, record.ID, state)
+		if finishError != nil {
+			return finishError
 		}
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return err
+		encoded, encodingError := json.Marshal(body)
+		if encodingError != nil {
+			return encodingError
 		}
 		completed := *record
 		completed.Status, completed.AnswerStatus, completed.Answer = sagaCompleted, code, encoded
-		if _, err := tx.Put(sagaTable, record.Saga+"/"+record.Key, completed, platform.Any); err != nil {
-			return err
+		if _, writeError := tx.Put(sagaTable, record.Saga+"/"+record.Key, completed, platform.Any); writeError != nil {
+			return writeError
 		}
 		*record = completed
 		status, answer = code, encoded
@@ -500,7 +500,7 @@ func (runner *Runner[S]) recover(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// resume continues one stopped run. A failed saga is not an error of recovery; an undo that still fails is.
+// resume continues one stopped run and reports an undo that still fails.
 func (runner *Runner[S]) resume(ctx context.Context, found sagaRecord) error {
 	name := found.Saga + "/" + found.Key
 	lock := runner.runtime.lock(found.Tenant + "|" + sagaTable + "|" + name)
@@ -514,10 +514,11 @@ func (runner *Runner[S]) resume(ctx context.Context, found sagaRecord) error {
 	if err != nil {
 		return err
 	}
+	// A saga failure is a result of recovery. The record's status shows whether an undo still needs a retry.
 	if record.Status == sagaRunning && !runner.runtime.Deps.Clock.Now().Before(record.Deadline) {
-		runner.fail(ctx, &record, errDeadline)
+		_ = runner.fail(ctx, &record, errDeadline)
 	} else {
-		runner.drive(ctx, &record)
+		_, _, _ = runner.drive(ctx, &record)
 	}
 	if record.Status == sagaCompensating {
 		return fmt.Errorf("saga %s %s: an undo still fails", record.Saga, record.ID)

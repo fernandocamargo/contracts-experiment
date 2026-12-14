@@ -2,14 +2,15 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// Every contract the build can ask for is in REFERENCE.md, with the exact signature the build checks, and every
-// type the build names is described there. A change to the vocabulary fails here until the reference follows.
+// TestTheReferenceHoldsEveryContractWithItsSignature checks that REFERENCE.md describes every type and gives
+// the exact signature of every contract the build checks.
 func TestTheReferenceHoldsEveryContractWithItsSignature(test *testing.T) {
-	raw, err := os.ReadFile("../../REFERENCE.md")
+	raw, err := os.ReadFile(filepath.Clean("../../REFERENCE.md"))
 	if err != nil {
 		test.Fatal(err)
 	}

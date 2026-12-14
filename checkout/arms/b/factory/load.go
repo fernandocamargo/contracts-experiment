@@ -71,7 +71,7 @@ func (limiter *Limiter) Allow(identity platform.Identity) error {
 
 // ---- Bounded work (rule 17) -----------------------------------------------------------------------------------
 
-// ErrFull: the buffer is full; the caller gets 503 and must send the item again. Nothing accepted is lost.
+// ErrFull means the buffer is full. The caller gets 503 and must send the item again. Nothing accepted is lost.
 var ErrFull = Status{503, "the service is busy; send it again later"}
 
 // Workers process items in the background, with a buffer of a fixed size. Submit never waits: a full buffer

@@ -84,6 +84,7 @@ func Answer(err error) (int, string) {
 // NewID returns a random id.
 func NewID() string {
 	buffer := make([]byte, 8)
+	// rand.Read fills the buffer or terminates the process.
 	_, _ = rand.Read(buffer)
 	return hex.EncodeToString(buffer)
 }
@@ -142,7 +143,8 @@ func Reply(writer http.ResponseWriter, status int, body any) {
 // Fail writes the error's answer and returns its status.
 func Fail(writer http.ResponseWriter, err error) int {
 	status, message := Answer(err)
-	if retry, ok := err.(RetryAfter); ok {
+	var retry RetryAfter
+	if errors.As(err, &retry) {
 		writer.Header().Set("Retry-After", strconv.Itoa(retry.Seconds))
 		status, message = http.StatusTooManyRequests, retry.Error()
 	}
@@ -186,6 +188,7 @@ func IfMatch(request *http.Request) (int64, error) {
 
 // Fingerprint is a stable hash of what makes two requests the same.
 func Fingerprint(value any) string {
+	// Keep the hash of empty bytes when the value cannot be encoded.
 	raw, _ := json.Marshal(value)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
@@ -197,7 +200,7 @@ type stored struct {
 	Body        json.RawMessage `json:"body"`
 }
 
-// ErrDifferentRequest: the same key with a different request (422).
+// ErrDifferentRequest means the same key was used with a different request (422).
 var ErrDifferentRequest = Status{http.StatusUnprocessableEntity, "this Idempotency-Key was used for a different request"}
 
 // Once runs work at most once per (tenant, operation, key). The first answer is stored in the same transaction as

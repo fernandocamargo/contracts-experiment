@@ -1,0 +1,38 @@
+# The Go framework's linters (way B: checkout/arms/b, without B+'s harness in plus/). Run them with ./lint.sh.
+# This file stays at the repository root: the runner copies only checkout/arms/b, the platform, the team rules and
+# go.mod into an agent's workspace, so no agent sees it.
+version: "2"
+run:
+  tests: true
+linters:
+  # standard: errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - perfsprint
+    - prealloc
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wastedassign
+  settings:
+    govet:
+      enable:
+        - shadow
+    staticcheck:
+      # Every staticcheck check, the style checks (ST) included.
+      checks: ["all"]
+formatters:
+  enable:
+    - gofmt
+    - goimports
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

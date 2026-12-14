@@ -13,14 +13,14 @@ import (
 func feature(test *testing.T, root string, name string, spec string, contracts string) {
 	test.Helper()
 	dir := filepath.Join(root, "features", name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Clean(dir), 0o750); err != nil {
 		test.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "feature.json"), []byte(spec), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Clean(filepath.Join(dir, "feature.json")), []byte(spec), 0o600); err != nil {
 		test.Fatal(err)
 	}
 	if contracts != "" {
-		if err := os.WriteFile(filepath.Join(dir, "contracts.go"), []byte(contracts), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Clean(filepath.Join(dir, "contracts.go")), []byte(contracts), 0o600); err != nil {
 			test.Fatal(err)
 		}
 	}
@@ -29,7 +29,7 @@ func feature(test *testing.T, root string, name string, spec string, contracts s
 func run(test *testing.T, root string) error {
 	test.Helper()
 	// The service needs a go.mod above it to name the features' packages.
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/checkout\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Clean(filepath.Join(root, "go.mod")), []byte("module example.com/checkout\n"), 0o600); err != nil {
 		test.Fatal(err)
 	}
 	return generate(filepath.Join(root, "features"), filepath.Join(root, "service"))
@@ -68,13 +68,19 @@ func TestAGoodFeatureIsWired(test *testing.T) {
 	if err := run(test, root); err != nil {
 		test.Fatal(err)
 	}
-	wired, _ := os.ReadFile(filepath.Join(root, "features", "show-payment", "zz_generated.go"))
+	wired, wiringError := os.ReadFile(filepath.Clean(filepath.Join(root, "features", "show-payment", "zz_generated.go")))
+	if wiringError != nil {
+		test.Fatal(wiringError)
+	}
 	for _, want := range []string{"DO NOT EDIT", `Resource: &factory.Source{Table: "payments", Param: "id"}`, `input.ID = factory.Text(request, "id", "")`, "Steps:     Steps"} {
 		if !strings.Contains(string(wired), want) {
 			test.Errorf("the wiring lacks %q:\n%s", want, wired)
 		}
 	}
-	service, _ := os.ReadFile(filepath.Join(root, "service", "zz_generated.go"))
+	service, serviceError := os.ReadFile(filepath.Clean(filepath.Join(root, "service", "zz_generated.go")))
+	if serviceError != nil {
+		test.Fatal(serviceError)
+	}
 	if !strings.Contains(string(service), `pay "example.com/checkout/features/show-payment"`) || !strings.Contains(string(service), "pay.Mount") {
 		test.Errorf("the service:\n%s", service)
 	}
@@ -131,7 +137,10 @@ func TestANewFeatureGetsAStubOfEveryContract(test *testing.T) {
 	if err := run(test, root); err != nil {
 		test.Fatal(err)
 	}
-	stub, _ := os.ReadFile(filepath.Join(root, "features", "place-order", "contracts.go"))
+	stub, readError := os.ReadFile(filepath.Clean(filepath.Join(root, "features", "place-order", "contracts.go")))
+	if readError != nil {
+		test.Fatal(readError)
+	}
 	for _, want := range []string{"package placeorder", "type State struct{}", "func Authorize(caller platform.Identity, input Input) error",
 		"func StepAuthorize(ctx context.Context, services factory.Services, key string, state *State) error",
 		"func UndoAuthorize(ctx context.Context, services factory.Services, key string, state State) error", "func Finish("} {

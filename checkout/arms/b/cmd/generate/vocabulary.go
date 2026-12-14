@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // The vocabulary: every contract the build can ask for. One table feeds the checks, the stubs and the reference.
 
@@ -20,29 +23,23 @@ type contract struct {
 
 // signature is how the contract must be declared.
 func (contract contract) signature() string {
-	text := "func " + contract.name + "("
+	var text strings.Builder
+	text.WriteString("func " + contract.name + "(")
 	for index, each := range contract.params {
 		if index > 0 {
-			text += ", "
+			text.WriteString(", ")
 		}
-		text += each.name + " " + each.typ
+		text.WriteString(each.name + " " + each.typ)
 	}
-	text += ")"
+	text.WriteByte(')')
 	switch len(contract.results) {
 	case 0:
 	case 1:
-		text += " " + contract.results[0]
+		text.WriteString(" " + contract.results[0])
 	default:
-		text += " ("
-		for index, each := range contract.results {
-			if index > 0 {
-				text += ", "
-			}
-			text += each
-		}
-		text += ")"
+		text.WriteString(" (" + strings.Join(contract.results, ", ") + ")")
 	}
-	return text
+	return text.String()
 }
 
 // kind is a type the contracts declare.

@@ -3,6 +3,7 @@ package placeorder
 
 import (
 	"context"
+	"errors"
 
 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
@@ -35,7 +36,7 @@ type Output struct {
 	Label   string         `json:"label"`
 }
 
-// Validate: a SKU, one to ten items, and a country.
+// Validate requires a SKU, one to ten items, and a country.
 func Validate(input Input) error {
 	switch {
 	case input.SKU == "":
@@ -48,12 +49,12 @@ func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: any customer, which the route's roles already check.
+// Authorize relies on the route's roles to allow any customer.
 func Authorize(caller platform.Identity, input Input) error {
 	return nil
 }
 
-// Same: the same items to the same address.
+// Same identifies orders for the same items to the same address.
 func Same(input Input) any {
 	return input
 }
@@ -130,7 +131,7 @@ func Finish(ctx context.Context, env factory.Env, id string, state State) (Outpu
 	}
 	var counter sequence
 	version, err := env.Tx.Get("customer-sequences", state.Customer, &counter)
-	if err != nil && err != platform.ErrNotFound {
+	if err != nil && !errors.Is(err, platform.ErrNotFound) {
 		return Output{}, err
 	}
 	counter.Next++

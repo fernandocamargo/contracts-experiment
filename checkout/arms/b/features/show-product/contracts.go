@@ -20,17 +20,17 @@ type Output struct {
 	Recommendations []string       `json:"recommendations"`
 }
 
-// Validate: nothing to check beyond the path.
+// Validate requires no checks beyond the path.
 func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: any signed-in caller.
+// Authorize allows any signed-in caller.
 func Authorize(caller platform.Identity, input Input) error {
 	return nil
 }
 
-// Steps: the price is required.
+// Steps requires the price.
 func Steps(ctx context.Context, env factory.Env, input Input) (Output, error) {
 	price, err := env.Catalogue.Price(ctx, input.ProductID)
 	if err != nil {
@@ -39,7 +39,7 @@ func Steps(ctx context.Context, env factory.Env, input Input) (Output, error) {
 	return Output{ProductID: input.ProductID, Price: price, Recommendations: []string{}}, nil
 }
 
-// Optional: recommendations, when the engine answers.
+// Optional adds recommendations when the engine answers.
 func Optional(ctx context.Context, services factory.Services, input Input, output *Output) error {
 	suggested, err := services.Catalogue.Recommendations(ctx, input.ProductID)
 	if err != nil {

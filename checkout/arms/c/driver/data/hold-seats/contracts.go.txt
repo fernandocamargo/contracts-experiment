@@ -35,7 +35,7 @@ type Output struct {
 	Quantity int    `json:"quantity"`
 }
 
-// Validate: one to four seats.
+// Validate requires one to four seats.
 func Validate(input Input) error {
 	if input.Quantity < 1 || input.Quantity > 4 {
 		return platform.FieldError{Field: "quantity", Message: "must be from 1 to 4"}
@@ -43,7 +43,7 @@ func Validate(input Input) error {
 	return nil
 }
 
-// Authorize: any customer of the event's tenant.
+// Authorize allows any customer of the event's tenant.
 func Authorize(caller platform.Identity, resource Resource, input Input) error {
 	return nil
 }
