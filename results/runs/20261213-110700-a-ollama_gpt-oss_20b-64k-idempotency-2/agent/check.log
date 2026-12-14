@@ -1,0 +1,12 @@
+
+=== FAIL: go test -race -count=1 ===
+--- FAIL: TestRefundIdempotencyRetryTraceAndCrossTenant (0.00s)
+    refund_test.go:59: req 0 expected 201, got 404 {"error":"not found"}
+--- FAIL: TestRefundMissingKeyAndStatusMismatch (0.00s)
+    refund_test.go:127: status mismatch should be 409, got 404
+--- FAIL: TestRefundProviderRejected (0.00s)
+    refund_test.go:144: provider rejected should return 422, got 404
+FAIL
+FAIL	github.com/fernandocamargo/contracts-experiment/arms/a/features/refund-payment	0.018s
+FAIL
+

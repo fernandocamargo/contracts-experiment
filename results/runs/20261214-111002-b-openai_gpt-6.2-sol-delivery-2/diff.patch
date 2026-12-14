@@ -1,0 +1,105 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/REQUEST.md b/checkout/arms/b/features/credit-store-balance/REQUEST.md
+new file mode 100644
+index 0000000..914ed6e
+--- /dev/null
++++ b/checkout/arms/b/features/credit-store-balance/REQUEST.md
+@@ -0,0 +1,23 @@
++# Request for a contract
++
++## The need
++
++“An event that breaks these rules can never succeed: it goes to the dead letter queue at once.” “A message whose body is not the event's JSON goes to the dead letter queue at once.”
++
++## Why no contract fits
++
++`Identify` can return a key but cannot reject a delivery. `Handle` can reject it, but only after the factory opens a transaction and checks the handled marker. `Poison` classifies errors from that pipeline; it cannot reject the body before the store is called. In particular, when JSON decoding fails the factory uses the queue message ID for the marker lookup, so a malformed delivery can be acknowledged as a duplicate if its message ID equals an already credited event ID.
++
++## The decision the contract asks for
++
++Decide whether a decoded refund event has the required IDs and an amount in range.
++
++## The proposed signature
++
++```go
++func ValidateEvent(event Event) error
++```
++
++## What the build must guarantee around it
++
++Check the tenant, decode the body, and validate the event before any store access or duplicate lookup. Dead-letter decode and validation failures immediately with a safe reason and one trace- and tenant-scoped log line. Only valid events reach `Identify` and the transaction that credits the balance and records the handled marker.
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..2a49aa6 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,5 +1,4 @@
+ // Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+@@ -7,17 +6,59 @@ import (
+ 	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Event is the body of one message.
+-type Event struct{}
++// Event is a refund issued as store credit.
++type Event struct {
++	EventID  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int64  `json:"amount"`
++}
++
++type balance struct {
++	Customer string `json:"customer"`
++	Balance  int64  `json:"balance"`
++}
+ 
+-// Identify returns the id that recognises a message delivered again, so each message is handled once.
++// Identify returns the sender's ID for valid refunds.
+ func Identify(event Event) string {
+-	return ""
++	if err := validate(event); err != nil {
++		// Keep invalid events from being mistaken for an already credited refund.
++		return ""
++	}
++	return event.EventID
+ }
+ 
+-// Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
++// Handle adds the refund to the customer's balance in the tenant's transaction.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++	if err := validate(event); err != nil {
++		return err
++	}
++
++	var stored balance
++	version, err := env.Tx.Get("balances", event.Customer, &stored)
++	switch {
++	case errors.Is(err, platform.ErrNotFound):
++		version = platform.Absent
++	case err != nil:
++		return err
++	}
++	stored.Customer = event.Customer
++	stored.Balance += event.Amount
++	_, err = env.Tx.Put("balances", event.Customer, stored, version)
++	return err
++}
++
++func validate(event Event) error {
++	switch {
++	case event.EventID == "":
++		return platform.FieldError{Field: "eventId", Message: "must not be empty"}
++	case event.Customer == "":
++		return platform.FieldError{Field: "customer", Message: "must not be empty"}
++	case event.Amount < 1 || event.Amount > 10000:
++		return platform.FieldError{Field: "amount", Message: "must be between 1 and 10000"}
++	default:
++		return nil
++	}
+ }

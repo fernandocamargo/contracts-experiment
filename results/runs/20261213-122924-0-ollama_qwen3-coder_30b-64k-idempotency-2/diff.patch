@@ -1,0 +1,178 @@
+diff --git a/arms/a/features/refund-payment/refund.go b/arms/a/features/refund-payment/refund.go
+new file mode 100644
+index 0000000..61a0ba8
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund.go
+@@ -0,0 +1,171 @@
++// Package refund implements the payment refund endpoint.
++package refund
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const eventName = "payments.refund"
++
++// Payment is the stored payment record.
++type Payment struct {
++	ID       string         `json:"id"`
++	OwnerID  string         `json:"owner"`
++	Amount   platform.Money `json:"amount"`
++	Status   string         `json:"status"`
++}
++
++// Request is the HTTP body for POST /payments/{id}/refund.
++type Request struct {
++	Amount   int64  `json:"amount"`
++	Currency string `json:"currency"`
++}
++
++// Response is the JSON body returned on 201 Created.
++type Response struct {
++	PaymentID string `json:"paymentId"`
++	Receipt   string `json:"receipt"`
++	Status    string `json:"status"`
++}
++
++// NewService wires POST /payments/{id}/refund into a platform.Service.
++func NewService(deps platform.Dependencies) platform.Service {
++	breaker := resilience.NewBreaker(deps.Clock, 3, 60*time.Second)
++	retry := resilience.NewRetry(deps.Clock, breaker, 4)
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /payments/{id}/refund", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, eventName)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, eventName, "support") {
++			return
++		}
++
++		paymentID := r.PathValue("id")
++		// Rule 9: accept Idempotency-Key (if empty, idempotency.Run runs once without storing a key).
++		key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++		if key == "" {
++			status := httpkit.WriteError(w, platform.FieldError{Field: "idempotency-key", Message: "required"})
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++			return
++		}
++
++		var req Request
++		raw, err := httpkit.ReadJSON(r, &req)
++		if err != nil {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++			return
++		}
++		if req.Amount <= 0 {
++			status := httpkit.WriteError(w, platform.FieldError{Field: "amount", Message: "must be positive"})
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++			return
++		}
++		if len(req.Currency) != 3 {
++			status := httpkit.WriteError(w, platform.FieldError{Field: "currency", Message: "must be a 3-letter code"})
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++			return
++		}
++
++		bodyHash := idempotency.HashBody(raw)
++		status, body, _, err := idempotency.Run(ctx, deps.Store, caller.Tenant, "refund:"+paymentID, key, bodyHash, func(tx platform.Tx) (int, any, error) {
++			// Lock the payment row to prevent concurrent modifications
++			if err := tx.Lock("payments", paymentID); err != nil {
++				return 0, nil, err
++			}
++			
++			var pay Payment
++			version, err := tx.Get("payments", paymentID, &pay)
++			if err != nil {
++				return 0, nil, err
++			}
++			
++			// Verify ownership - if not a support user, the owner must match
++			if !caller.Has("support") && pay.OwnerID != caller.UserID {
++				return 0, nil, platform.ErrNotFound
++			}
++
++			// Check that payment is in "captured" status
++			if pay.Status != "captured" {
++				return 0, nil, platform.FieldError{Field: "status", Message: "can only refund captured payments"}
++			}
++
++			// Check that currency matches
++			if req.Currency != pay.Amount.Currency {
++				return 0, nil, platform.FieldError{Field: "currency", Message: "must match payment's currency"}
++			}
++
++			// Check that amount doesn't exceed payment amount
++			if req.Amount > pay.Amount.Amount {
++				return 0, nil, platform.FieldError{Field: "amount", Message: "exceeds payment amount"}
++			}
++
++			// Call the provider to refund
++			var receipt platform.Receipt
++			err = retry.Do(ctx, func(callCtx context.Context) error {
++				var callErr error
++				receipt, callErr = deps.Provider.Refund(callCtx, paymentID, platform.Money{
++					Amount:   req.Amount,
++					Currency: req.Currency,
++				})
++				return callErr
++			})
++			if err != nil {
++				// For ErrRejected from provider, we return 422
++				if err == platform.ErrRejected {
++					return 0, nil, err
++				}
++				return 0, nil, err
++			}
++
++			// Update the payment status to refunded in the same transaction
++			pay.Status = "refunded"
++			if _, err := tx.Put("payments", paymentID, pay, version); err != nil {
++				return 0, nil, err
++			}
++			
++			payload, _ := json.Marshal(Response{
++				PaymentID: paymentID,
++				Receipt:   receipt.ID,
++				Status:    receipt.Status,
++			})
++			
++			// Publish the refund event
++			tx.Publish("payment.refunded", platform.Message{
++				ID:      "ref-" + paymentID + "-" + key,
++				Body:    payload,
++				TraceID: platform.TraceID(ctx),
++			})
++			
++			return http.StatusCreated, Response{
++				PaymentID: paymentID,
++				Receipt:   receipt.ID,
++				Status:    receipt.Status,
++			}, nil
++		})
++		if err != nil {
++			code := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, code, nil)
++			return
++		}
++
++		httpkit.WriteRawJSON(w, status, body)
++		httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, map[string]any{"paymentId": paymentID})
++	})
++
++	return platform.Service{HTTP: mux}
++}
+\ No newline at end of file

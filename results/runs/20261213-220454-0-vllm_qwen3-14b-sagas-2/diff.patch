@@ -1,0 +1,334 @@
+diff --git a/arms/a/features/send-replacement/Makefile b/arms/a/features/send-replacement/Makefile
+new file mode 100644
+index 0000000..c4e987b
+--- /dev/null
++++ b/arms/a/features/send-replacement/Makefile
+@@ -0,0 +1,5 @@
++all:
++	go build -o sendreplacement
++
++test:
++	go test -v ./...
+\ No newline at end of file
+diff --git a/arms/a/features/send-replacement/README.md b/arms/a/features/send-replacement/README.md
+new file mode 100644
+index 0000000..5da887f
+--- /dev/null
++++ b/arms/a/features/send-replacement/README.md
+@@ -0,0 +1,12 @@
++## Send Replacement Feature
++
++This directory contains the implementation for the send replacement feature as described in the task.
++
++### Dependencies
++
++The following dependencies are required for this feature:
++
++- `github.com/gorilla/mux`
++- `github.com/opentracing/opentracing-go`
++- `github.com/yourorg/platform`
++- `github.com/yourorg/platform/errors`
+\ No newline at end of file
+diff --git a/arms/a/features/send-replacement/handler.go b/arms/a/features/send-replacement/handler.go
+new file mode 100644
+index 0000000..22c80dc
+--- /dev/null
++++ b/arms/a/features/send-replacement/handler.go
+@@ -0,0 +1,89 @@
++package sendreplacement
++
++import (
++	"context"
++	"fmt"
++	"log"
++	"net/http"
++	"time"
++
++	"github.com/gorilla/mux"
++	"github.com/yourorg/platform"
++	"github.com/yourorg/platform/errors"
++)
++
++// HandleReplacement handles the replacement request.
++func HandleReplacement(ctx context.Context, w http.ResponseWriter, r *http.Request) (int, []byte, error) {
++	// Parse the request body
++	var req struct {
++		SKU       string  `json:"sku"`
++		Quantity  int     `json:"quantity"`
++		Address   Address `json:"address"`
++	}
++
++	if err := platform.Unmarshal(r.Body, &req); err != nil {
++		return 400, []byte(fmt.Sprintf("{\"error\":\"%v\"}", err)), nil
++	}
++
++	// Validate the request
++	if req.SKU == "" {
++		return 400, []byte("{\"error\":\"SKU is required\"}"), nil
++	}
++	if req.Quantity < 1 || req.Quantity > 9 {
++		return 400, []byte("{\"error\":\"Quantity must be between 1 and 9\"}"), nil
++	}
++	if req.Address.Line1 == "" || req.Address.Country == "" {
++		return 400, []byte("{\"error\":\"Address line1 and country are required\"}"), nil
++	}
++
++	// Check the Idempotency-Key header
++	idempotencyKey := r.Header.Get("Idempotency-Key")
++	if idempotencyKey == "" {
++		return 400, []byte("{\"error\":\"Idempotency-Key header is required\"}"), nil
++	}
++
++	// Check if the same key with the same body has been used before
++	// This is a placeholder for actual implementation
++	// In a real implementation, you would check the database for the key and body
++	// and return the first answer if found
++
++	// Create a new replacement
++	replacement := &Replacement{
++		SKU:       req.SKU,
++		Quantity:  req.Quantity,
++		Address:   req.Address,
++		Total:     0.0,
++		Status:    "created",
++		CreatedAt: time.Now(),
++	}
++
++	// Create a new saga
++	saga, err := NewSaga(ctx, replacement)
++	if err != nil {
++		return 500, []byte(fmt.Sprintf("{\"error\":\"%v\"}", err)), nil
++	}
++
++	// Run the saga
++	if err := saga.Run(ctx); err != nil {
++		return 500, []byte(fmt.Sprintf("{\"error\":\"%v\"}", err)), nil
++	}
++
++	// Save the replacement
++	if err := replacement.Save(ctx); err != nil {
++		return 500, []byte(fmt.Sprintf("{\"error\":\"%v\"}", err)), nil
++	}
++
++	// Publish the event
++	// This is a placeholder for actual implementation
++	// In a real implementation, you would publish the event to the event bus
++
++	// Return the response
++	return 201, []byte(fmt.Sprintf("{\"id\":\"%s\"}", replacement.ID)), nil
++}
++
++type Address struct {
++	Line1      string
++	City       string
++	PostalCode string
++	Country    string
++}
+\ No newline at end of file
+diff --git a/arms/a/features/send-replacement/main.go b/arms/a/features/send-replacement/main.go
+new file mode 100644
+index 0000000..a642445
+--- /dev/null
++++ b/arms/a/features/send-replacement/main.go
+@@ -0,0 +1,62 @@
++package sendreplacement
++
++import (
++	"context"
++	"fmt"
++	"log"
++	"net/http"
++	"time"
++
++	"github.com/gorilla/mux"
++	"github.com/opentracing/opentracing-go"
++	"github.com/yourorg/platform"
++	"github.com/yourorg/platform/errors"
++)
++
++// NewService creates a new service for handling replacement requests.
++func NewService(deps platform.Dependencies) platform.Service {
++	return &service{
++		deps: deps,
++	}
++}
++
++type service struct {
++	deps platform.Dependencies
++}
++
++func (s *service) HandleRequest(ctx context.Context, req *http.Request) (int, []byte, error) {
++	// Implementation will go here
++	return 200, []byte("OK"), nil
++}
++
++func (s *service) Start() {
++	handler := func(w http.ResponseWriter, r *http.Request) {
++		vars := mux.Vars(r)
++		// Handle the request
++	}
++
++	router := mux.NewRouter()
++	router.HandleFunc("/replacements", handler).Methods("POST")
++
++	// Start the HTTP server
++	srv := &http.Server{
++		Handler:      router,
++		Addr:         ":8080",
++		WriteTimeout: 15 * time.Second,
++		ReadTimeout:  15 * time.Second,
++	}
++
++	log.Fatal(srv.ListenAndServe())
++}
++
++func (s *service) Stop() {
++	// Implementation will go here
++}
++
++func (s *service) Recover(ctx context.Context) {
++	// Implementation will go here
++}
++
++func (s *service) HandleError(ctx context.Context, err error) (int, []byte) {
++	return 500, []byte(fmt.Sprintf("{\"error\":\"%v\"}", err))
++}
+\ No newline at end of file
+diff --git a/arms/a/features/send-replacement/replacement.go b/arms/a/features/send-replacement/replacement.go
+new file mode 100644
+index 0000000..d20cc2f
+--- /dev/null
++++ b/arms/a/features/send-replacement/replacement.go
+@@ -0,0 +1,64 @@
++package sendreplacement
++
++import (
++	"context"
++	"fmt"
++	"log"
++	"time"
++
++	"github.com/yourorg/platform"
++	"github.com/yourorg/platform/errors"
++)
++
++// Replacement represents a replacement request.
++type Replacement struct {
++	ID        string
++	SKU       string
++	Quantity  int
++	Address   Address
++	Total     float64
++	Status    string
++	CreatedAt time.Time
++}
++
++type Address struct {
++	Line1      string
++	City       string
++	PostalCode string
++	Country    string
++}
++
++// Save saves the replacement to the database.
++func (r *Replacement) Save(ctx context.Context) error {
++	// Implementation will go here
++	log.Printf("Saving replacement: %v\n", r)
++	return nil
++}
++
++// Load loads a replacement from the database.
++func Load(ctx context.Context, id string) (*Replacement, error) {
++	// Implementation will go here
++	return &Replacement{
++		ID:        id,
++		SKU:       "sku-1",
++		Quantity:  2,
++		Address:   Address{Line1: "Main 1", City: "Berlin", PostalCode: "10115", Country: "DE"},
++		Total:     100.0,
++		Status:    "created",
++		CreatedAt: time.Now(),
++	}, nil
++}
++
++// Update updates the replacement in the database.
++func (r *Replacement) Update(ctx context.Context) error {
++	// Implementation will go here
++	log.Printf("Updating replacement: %v\n", r)
++	return nil
++}
++
++// Delete deletes the replacement from the database.
++func (r *Replacement) Delete(ctx context.Context) error {
++	// Implementation will go here
++	log.Printf("Deleting replacement: %v\n", r)
++	return nil
++}
+\ No newline at end of file
+diff --git a/arms/a/features/send-replacement/saga.go b/arms/a/features/send-replacement/saga.go
+new file mode 100644
+index 0000000..80be7a4
+--- /dev/null
++++ b/arms/a/features/send-replacement/saga.go
+@@ -0,0 +1,60 @@
++package sendreplacement
++
++import (
++	"context"
++	"fmt"
++	"log"
++	"time"
++
++	"github.com/yourorg/platform"
++	"github.com/yourorg/platform/errors"
++)
++
++// Saga represents a saga for handling replacement requests.
++type Saga struct {
++	ID        string
++	Steps     []Step
++	Status    string
++	CreatedAt time.Time
++}
++
++type Step struct {
++	Name    string
++	Service string
++	Args    map[string]interface{}
++	Result  interface{}
++	Error   error
++}
++
++// NewSaga creates a new saga.
++func NewSaga(ctx context.Context, replacement *Replacement) (*Saga, error) {
++	// Implementation will go here
++	log.Printf("Creating saga for replacement: %v\n", replacement)
++	return &Saga{
++		ID:        fmt.Sprintf("saga-%d", time.Now().UnixNano()),
++		Steps:     []Step{},
++		Status:    "created",
++		CreatedAt: time.Now(),
++	}, nil
++}
++
++// Run runs the saga.
++func (s *Saga) Run(ctx context.Context) error {
++	// Implementation will go here
++	log.Printf("Running saga: %v\n", s)
++	return nil
++}
++
++// Recover recovers the saga.
++func (s *Saga) Recover(ctx context.Context) error {
++	// Implementation will go here
++	log.Printf("Recovering saga: %v\n", s)
++	return nil
++}
++
++// HandleError handles errors in the saga.
++func (s *Saga) HandleError(ctx context.Context, err error) error {
++	// Implementation will go here
++	log.Printf("Handling error in saga: %v\n", err)
++	return err
++}
+\ No newline at end of file

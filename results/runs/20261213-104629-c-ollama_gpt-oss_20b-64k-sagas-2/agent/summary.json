@@ -1,0 +1,12 @@
+{
+  "variant": "",
+  "status": "passed",
+  "calls": 11,
+  "failed_answers": {
+    "refused": 4
+  },
+  "unassigned_share": 1,
+  "edit_errors": 0,
+  "repeated_helpers": 0,
+  "findings": null
+}

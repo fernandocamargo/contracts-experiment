@@ -1,0 +1,42 @@
+{
+ "arm": "c",
+ "model": "ollama/qwen3:14b-nothink-32k",
+ "task": "views-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 1,
+ "hidden_total": 5,
+ "all_pass": false,
+ "failed_checks": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 77,
+ "lines_removed": 21,
+ "seconds": 156,
+ "tokens": {
+  "input": 118192,
+  "output": 3755
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 19,
+ "failed_answers": {
+  "go_parse": 12
+ },
+ "unassigned_share": 0.9838862559241706,
+ "variant": "C-repaired",
+ "build_runs": null,
+ "repeated_helpers": 4,
+ "dropped_quotes": 7,
+ "driver_status": "stalled: two repairs left the same findings for checkout/arms/b/features/shipment-history-read#Authorize",
+ "token_scan": 0
+}

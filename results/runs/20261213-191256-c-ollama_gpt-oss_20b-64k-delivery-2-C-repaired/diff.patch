@@ -1,0 +1,109 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..fc08b5a 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,5 +1,3 @@
+-// Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+@@ -7,17 +5,94 @@ import (
+ 	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Event is the body of one message.
+-type Event struct{}
++// Balance represents the row stored in the balances table.
++// The build writes to the table "balances" using env.Tx.Put and expects this type.
++// It may be used directly inside the contracts (Handle) when building the value
++// that is persisted.
++//
++// Example usage:
++//
++//	var b Balance; _ = json.Unmarshal(eventBody, &b)
++//	_, err := env.Tx.Put("balances", event.Customer, b, platform.Any)
++//
++// The field tags match the JSON that the build writes to the table.
++type Balance struct {
++	Customer string `json:"customer"`
++	Amount   int64  `json:"balance"`
++}
++
++type Event struct {
++	ID       string "json:\"eventId\""
++	Customer string "json:\"customer\""
++	Amount   int64  "json:\"amount\""
++}
+ 
++// Identify returns the id that recognises a message delivered again, so each message is handled once.
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++	return event.ID
+ }
+ 
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
++// Handle makes the change one message asks for, inside the transaction of the message's tenant.
++// The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++
++	if event.Customer == "" {
++		return platform.FieldError{Field: "customer", Message: "cannot be empty"}
++	}
++	if event.Amount < 1 || event.Amount > 10000 {
++		return platform.FieldError{Field: "amount", Message: "must be between 1 and 10000"}
++	}
++
++	var stored Balance
++	_, err := env.Tx.Get("balances", event.Customer, &stored)
++	switch {
++	case errors.Is(err, platform.ErrNotFound):
++
++		stored = Balance{Customer: event.Customer, Amount: event.Amount}
++	case err != nil:
++		return err
++	default:
++
++		stored.Amount += event.Amount
++	}
++
++	if _, err := env.Tx.Put("balances", event.Customer, stored, platform.Any); err != nil {
++		return err
++	}
++	return nil
++}
++
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.
++// Poison decides which failures will never succeed, so the message goes to the dead‑letter queue immediately.
++// For this consumer (refund.issued) any validation error should be considered poison.
++func Poison(err error) bool {
++	if err == nil {
++		return false
++	}
++	var fe platform.FieldError
++	if errors.As(err, &fe) {
++		return true
++	}
++
++	return false
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++// Transient decides which failures of another service may be retried.
++// Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	if err == nil {
++		return false
++	}
++	switch err {
++	case platform.ErrUnavailable, platform.ErrTimeout:
++		return true
++	default:
++		return false
++	}
+ }

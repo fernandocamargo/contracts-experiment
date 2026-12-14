@@ -1,0 +1,127 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..15f4c19 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -7,17 +7,65 @@ import (
+ 	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+ // Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	EventID  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int    `json:"amount"`
++}
++
++// Balance is the row in the balances table
++type Balance struct {
++	Customer string `json:"customer"`
++	Balance  int    `json:"balance"`
++}
+ 
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++	return event.EventID
+ }
+ 
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
+-}
++	// Validate input according to the rules:
++	// - amount must be between 1 and 10000
++	if event.Amount < 1 || event.Amount > 10000 {
++		return platform.FieldError{Field: "amount", Message: "must be between 1 and 10000"}
++	}
++	
++	// Validate customer is not empty
++	if event.Customer == "" {
++		return platform.FieldError{Field: "customer", Message: "cannot be empty"}
++	}
++	
++	// Read the current balance for this customer (if exists)
++	var balance Balance
++	version, err := env.Tx.Get("balances", event.Customer, &balance)
++	if err != nil {
++		if !errors.Is(err, platform.ErrNotFound) {
++			// Some other error occurred, return it to trigger retry
++			return err
++		}
++		// Customer has no existing balance, so this is a new customer with the initial amount
++		balance = Balance{
++			Customer: event.Customer,
++			Balance:  event.Amount,
++		}
++		_, err = env.Tx.Put("balances", event.Customer, balance, platform.Absent)
++		if err != nil {
++			return err
++		}
++	} else {
++		// Customer already has a balance, need to add the refund amount
++		balance.Balance += event.Amount
++		_, err = env.Tx.Put("balances", event.Customer, balance, version)
++		if err != nil {
++			return err
++		}
++	}
++
++	return nil
++}
+\ No newline at end of file
+diff --git a/checkout/arms/b/features/credit-store-balance/feature_test.go b/checkout/arms/b/features/credit-store-balance/feature_test.go
+new file mode 100644
+index 0000000..b7a42b3
+--- /dev/null
++++ b/checkout/arms/b/features/credit-store-balance/feature_test.go
+@@ -0,0 +1,45 @@
++package creditstorebalance
++
++import (
++	"testing"
++)
++
++func TestIdentify(t *testing.T) {
++	event := Event{
++		EventID:  "e1",
++		Customer: "k1",
++		Amount:   120,
++	}
++	
++	if got := Identify(event); got != "e1" {
++		t.Errorf("Identify() = %v, want %v", got, "e1")
++	}
++}
++
++func TestEventValidation(t *testing.T) {
++	// Test valid event
++	validEvent := Event{
++		EventID:  "e1",
++		Customer: "k1",
++		Amount:   120,
++	}
++	
++	if validEvent.EventID != "e1" || validEvent.Customer != "k1" || validEvent.Amount != 120 {
++		t.Errorf("Valid event not constructed properly")
++	}
++	
++	// Test boundary conditions
++	boundaryEvents := []Event{
++		{EventID: "e1", Customer: "k1", Amount: 1},    // minimum amount
++		{EventID: "e2", Customer: "k2", Amount: 10000}, // maximum amount
++	}
++	
++	for _, event := range boundaryEvents {
++		if event.Amount < 1 || event.Amount > 10000 {
++			t.Errorf("Boundary event has invalid amount: %d", event.Amount)
++		}
++		if event.Customer == "" {
++			t.Errorf("Event has empty customer")
++		}
++	}
++}
+\ No newline at end of file

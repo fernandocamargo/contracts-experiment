@@ -1,0 +1,51 @@
+{
+ "tests": [
+  {
+   "name": "events in order",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    19
+   ]
+  },
+  {
+   "name": "events late, early and repeated",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    19
+   ]
+  },
+  {
+   "name": "a replay gives the same view",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    19
+   ]
+  },
+  {
+   "name": "tenants and callers",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    3,
+    4
+   ]
+  },
+  {
+   "name": "events that can never succeed",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    18
+   ]
+  }
+ ],
+ "diff": {
+  "files_changed": 1,
+  "lines_added": 172,
+  "lines_removed": 0,
+  "unauthorized_paths": []
+ }
+}

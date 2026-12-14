@@ -1,0 +1,8 @@
+Way A workspace ready: AGENTS.md, opencode.json, .opencode/, and .opencode/bin/rulecheck installed.
+[way-a] Starting phase1-build (model=ollama/gpt-oss:20b-64k, remaining=3600s, turns_left=250, steps=250)
+[way-a] Finished phase1-build (exit=0, phase_turns=31, total_turns=31/250, log=/srv/cells/20261213-114739-a-ollama_gpt-oss_20b-64k-views-2/agent/phase1-build.jsonl)
+[way-a] Starting phase2-repair-1 (model=ollama/gpt-oss:20b-64k, remaining=3479s, turns_left=219, steps=219)
+[way-a] Finished phase2-repair-1 (exit=0, phase_turns=77, total_turns=108/250, log=/srv/cells/20261213-114739-a-ollama_gpt-oss_20b-64k-views-2/agent/phase2-repair-1.jsonl)
+[way-a] Checks passed after Phase 1 + 1 repair round(s) (turns=108/250).
+ALL CHECKS PASSED (go build, go vet, rulecheck, feature tests, go test -race)
+[way-a] Run complete (turns=108/250). Transcripts saved in: /srv/cells/20261213-114739-a-ollama_gpt-oss_20b-64k-views-2/agent

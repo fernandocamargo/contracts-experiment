@@ -1,0 +1,7 @@
+{"ImportPath":"github.com/fernandocamargo/checkout/platform","Action":"build-output","Output":"# github.com/fernandocamargo/contracts-experiment/checkout/zzcheck\n"}
+{"ImportPath":"github.com/fernandocamargo/checkout/platform","Action":"build-output","Output":"arms/a/features/shipment-history/shipment_history.go:14:2: no required module provides package github.com/fernandocamargo/checkout/platform; to add it:\n"}
+{"ImportPath":"github.com/fernandocamargo/checkout/platform","Action":"build-output","Output":"\tgo get github.com/fernandocamargo/checkout/platform\n"}
+{"ImportPath":"github.com/fernandocamargo/checkout/platform","Action":"build-fail"}
+{"Time":"2026-12-13T22:18:35.500932593Z","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-13T22:18:35.500976986Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck [setup failed]\n","OutputType":"frame"}
+{"Time":"2026-12-13T22:18:35.500998744Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0,"FailedBuild":"github.com/fernandocamargo/checkout/platform"}

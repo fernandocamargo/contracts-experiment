@@ -1,0 +1,173 @@
+diff --git a/arms/a/features/expire-seat-holds/expire.go b/arms/a/features/expire-seat-holds/expire.go
+new file mode 100644
+index 0000000..0fa3424
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire.go
+@@ -0,0 +1,116 @@
++// Package expireseatholds expires seat holds that stayed "held" for ten minutes or more.
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"sort"
++	"strings"
++	"sync/atomic"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	table    = "seat-holds"
++	jobName  = "expire-seat-holds"
++	topic    = "hold.expired"
++	holdTTL  = 10 * time.Minute
++	interval = time.Minute
++)
++
++var traceSeq atomic.Uint64
++
++type expiredEvent struct {
++	HoldID  string `json:"holdId"`
++	EventID string `json:"eventId"`
++}
++
++// NewService registers the job that expires seat holds.
++func NewService(deps platform.Dependencies) platform.Service {
++	deps.Scheduler.Every(jobName, interval, func(ctx context.Context, tenant string) error {
++		return run(ctx, deps, tenant)
++	})
++	return platform.Service{}
++}
++
++func run(ctx context.Context, deps platform.Dependencies, tenant string) error {
++	if platform.TraceID(ctx) == "" {
++		ctx = platform.WithTrace(ctx, fmt.Sprintf("tr-%d-%d", deps.Clock.Now().UnixNano(), traceSeq.Add(1)))
++	}
++	cutoff := deps.Clock.Now().Add(-holdTTL)
++	expired := 0
++	err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++		expired = 0
++		tx := platform.Scoped(rawTx, tenant)
++
++		var keys []string
++		scanErr := tx.Scan(table, "", func(key string, raw json.RawMessage) bool {
++			if due(raw, cutoff) {
++				keys = append(keys, key)
++			}
++			return true
++		})
++		if scanErr != nil {
++			return scanErr
++		}
++		sort.Strings(keys)
++
++		for _, key := range keys {
++			if err := tx.Lock(table, key); err != nil {
++				return err
++			}
++			var row map[string]json.RawMessage
++			version, err := tx.Get(table, key, &row)
++			if err != nil {
++				return err
++			}
++			rawRow, _ := json.Marshal(row)
++			if !due(rawRow, cutoff) {
++				continue
++			}
++			row["status"] = json.RawMessage(`"expired"`)
++			if _, err := tx.Put(table, key, row, version); err != nil {
++				return err
++			}
++			var eventID, id string
++			_ = json.Unmarshal(row["eventId"], &eventID)
++			if err := json.Unmarshal(row["id"], &id); err != nil || id == "" {
++				id = key
++			}
++			body, _ := json.Marshal(expiredEvent{HoldID: id, EventID: eventID})
++			tx.Publish(topic, platform.Message{
++				ID:      "hold-expired-" + id,
++				Body:    body,
++				TraceID: platform.TraceID(ctx),
++			})
++			expired++
++		}
++		return nil
++	})
++
++	fields := map[string]any{"tenant": tenant, "expired": expired, "status": "ok"}
++	if err != nil {
++		fields["expired"] = 0
++		fields["status"] = "error"
++	}
++	deps.Logger.Log(ctx, jobName, fields)
++	return err
++}
++
++func due(raw json.RawMessage, cutoff time.Time) bool {
++	var row struct {
++		Status    string `json:"status"`
++		CreatedAt string `json:"createdAt"`
++	}
++	if json.Unmarshal(raw, &row) != nil || row.Status != "held" {
++		return false
++	}
++	created, err := time.Parse(time.RFC3339, strings.TrimSpace(row.CreatedAt))
++	if err != nil {
++		return false
++	}
++	return !created.After(cutoff)
++}
+diff --git a/arms/a/features/expire-seat-holds/expire_test.go b/arms/a/features/expire-seat-holds/expire_test.go
+new file mode 100644
+index 0000000..bd16b84
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire_test.go
+@@ -0,0 +1,45 @@
++package expireseatholds
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func TestExpiresOnceAndPerTenant(t *testing.T) {
++	world := memory.NewWorld()
++	NewService(world.Dependencies())
++	world.Store.Write("seat-holds", "acme|h1", map[string]any{"id": "h1", "eventId": "ev1", "customer": "ana", "quantity": 2, "status": "held", "createdAt": "2026-12-10T12:00:00Z"})
++	world.Store.Write("seat-holds", "acme|h2", map[string]any{"id": "h2", "eventId": "ev1", "customer": "bo", "quantity": 1, "status": "held", "createdAt": "2026-12-10T12:05:00Z"})
++	world.Store.Write("seat-holds", "globex|h3", map[string]any{"id": "h3", "eventId": "ev2", "customer": "cy", "quantity": 1, "status": "held", "createdAt": "2026-12-10T12:00:00Z"})
++
++	world.Clock.Advance(10 * time.Minute)
++	for i := 0; i < 2; i++ {
++		if err := world.Scheduler.Run(context.Background()); err != nil {
++			t.Fatal(err)
++		}
++		world.Clock.Advance(time.Minute)
++	}
++
++	var row map[string]any
++	world.Store.Read("seat-holds", "acme|h1", &row)
++	if row["status"] != "expired" || row["customer"] != "ana" || row["quantity"] != float64(2) {
++		t.Fatalf("h1: %v", row)
++	}
++	world.Store.Read("seat-holds", "acme|h2", &row)
++	if row["status"] != "held" {
++		t.Fatalf("h2 should still be held: %v", row)
++	}
++	world.Store.Read("seat-holds", "globex|h3", &row)
++	if row["status"] != "expired" {
++		t.Fatalf("h3: %v", row)
++	}
++	if n := len(world.Queue.On("hold.expired")); n != 2 {
++		t.Fatalf("want 2 events, got %d", n)
++	}
++	if n := len(world.Logger.Lines); n != 4 {
++		t.Fatalf("want 4 log lines, got %d", n)
++	}
++}

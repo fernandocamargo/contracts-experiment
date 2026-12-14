@@ -1,0 +1,57 @@
+{
+ "arm": "0",
+ "model": "ollama/qwen3-coder:30b-64k",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 8,
+ "hidden_total": 10,
+ "all_pass": false,
+ "failed_checks": [
+  "the_operation",
+  "retries"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [
+  "srv/cells/20261213-122924-0-ollama_qwen3-coder_30b-64k-idempotency-2/work/go.mod"
+ ],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 171,
+ "lines_removed": 0,
+ "seconds": 71,
+ "tokens": {
+  "input": 309678,
+  "output": 3914,
+  "reasoning": 0,
+  "cache.read": 0,
+  "cache.write": 0
+ },
+ "tool_calls": 19,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 2,
+   "vet": 0,
+   "test": 2,
+   "generate": 0,
+   "check": 0
+  },
+  "harness": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 0
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ }
+}

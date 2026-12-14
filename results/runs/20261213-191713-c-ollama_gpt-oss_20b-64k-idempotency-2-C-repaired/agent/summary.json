@@ -1,0 +1,11 @@
+{
+  "variant": "C-repaired",
+  "status": "passed",
+  "calls": 9,
+  "failed_answers": {},
+  "unassigned_share": 1,
+  "edit_errors": 0,
+  "repeated_helpers": 0,
+  "dropped_quotes": 9,
+  "findings": null
+}

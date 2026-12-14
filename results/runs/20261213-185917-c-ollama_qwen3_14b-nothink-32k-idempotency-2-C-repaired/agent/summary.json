@@ -1,0 +1,51 @@
+{
+  "variant": "C-repaired",
+  "status": "stalled: two repairs left the same findings for checkout/arms/b/features/refund-payment#Authorize",
+  "calls": 13,
+  "failed_answers": {
+    "go_parse": 6,
+    "refused": 3
+  },
+  "unassigned_share": 0.9470782800441016,
+  "edit_errors": 0,
+  "repeated_helpers": 8,
+  "dropped_quotes": 28,
+  "findings": [
+    {
+      "check": "contractcheck",
+      "folder": "checkout/arms/b/features/refund-payment",
+      "file": "checkout/arms/b/features/refund-payment/contracts.go",
+      "line": 23,
+      "code": "B07",
+      "message": "a contract is still a stub ('not decided yet') | FIX: write its decision (REFERENCE.md).",
+      "owner": "checkout/arms/b/features/refund-payment#Steps"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/refund-payment",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Authorize: contracts.go:4:2: expected declaration, found 'if'",
+      "owner": "checkout/arms/b/features/refund-payment#Authorize"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/refund-payment",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Steps: contracts.go:4:2: expected declaration, found 'if'",
+      "owner": "checkout/arms/b/features/refund-payment#Steps"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/refund-payment",
+      "file": null,
+      "line": null,
+      "code": "refused",
+      "message": "duplicate declaration currency",
+      "owner": "checkout/arms/b/features/refund-payment#Validate"
+    }
+  ]
+}

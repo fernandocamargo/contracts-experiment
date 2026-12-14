@@ -1,0 +1,40 @@
+{
+ "arm": "c",
+ "model": "ollama/qwen3-coder:30b-64k",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 8,
+ "hidden_total": 10,
+ "all_pass": false,
+ "failed_checks": [
+  "validation",
+  "the_operation"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 51,
+ "lines_removed": 15,
+ "seconds": 57,
+ "tokens": {
+  "input": 69063,
+  "output": 1902
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 9,
+ "failed_answers": {
+  "refused": 3
+ },
+ "unassigned_share": 0.9878721058434399,
+ "variant": "C-repaired",
+ "build_runs": null,
+ "repeated_helpers": 5,
+ "dropped_quotes": 5,
+ "driver_status": "stalled: two repairs left the same findings for checkout/arms/b/features/refund-payment#Validate",
+ "token_scan": 0
+}

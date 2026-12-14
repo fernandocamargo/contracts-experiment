@@ -1,0 +1,1 @@
+{"ts_ms":1797244086829,"tool":"patch","files":["checkout/arms/b/features/refund-payment/contracts.go"],"steps":[{"name":"go generate ./features","ms":1326,"ok":true},{"name":"go build ./...","ms":589,"ok":true},{"name":"contractcheck","ms":725,"ok":true}],"ok":true,"rules":[],"lines":1}

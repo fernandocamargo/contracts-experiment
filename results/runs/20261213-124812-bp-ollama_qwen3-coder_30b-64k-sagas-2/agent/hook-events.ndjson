@@ -1,0 +1,2 @@
+{"ts_ms":1797166136583,"tool":"edit","files":["checkout/arms/b/features/send-replacement/contracts.go"],"steps":[{"name":"go generate ./features","ms":426,"ok":true},{"name":"go build ./...","ms":686,"ok":false}],"ok":false,"rules":[],"lines":6}
+{"ts_ms":1797166147515,"tool":"edit","files":["checkout/arms/b/features/send-replacement/contracts.go"],"steps":[{"name":"go generate ./features","ms":100,"ok":true},{"name":"go build ./...","ms":512,"ok":true},{"name":"contractcheck","ms":89,"ok":true}],"ok":true,"rules":[],"lines":1}

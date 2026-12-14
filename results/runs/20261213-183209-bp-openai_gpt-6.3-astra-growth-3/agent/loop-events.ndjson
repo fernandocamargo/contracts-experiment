@@ -1,0 +1,8 @@
+{"ts_ms": 1797183132116, "event": "run_start", "way": "B+", "model": "openai/gpt-6.3-astra", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797183132248, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3600}
+{"ts_ms": 1797183169180, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 5, "total_turns": 5}
+{"ts_ms": 1797183169266, "event": "check_start", "round": 1}
+{"ts_ms": 1797183174214, "event": "check_finish", "round": 1, "exit": 0, "ms": 4926, "log": "check-round-1.log"}
+{"ts_ms": 1797183174305, "event": "check_start", "round": 2}
+{"ts_ms": 1797183178277, "event": "check_finish", "round": 2, "exit": 0, "ms": 3974, "log": "check-round-2.log"}
+{"ts_ms": 1797183178339, "event": "run_finish", "exit": 1, "total_turns": 5}

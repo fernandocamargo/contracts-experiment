@@ -1,0 +1,104 @@
+diff --git a/checkout/arms/b/features/shipment-history-read/contracts.go b/checkout/arms/b/features/shipment-history-read/contracts.go
+index 6ac84d5..25ea620 100644
+--- a/checkout/arms/b/features/shipment-history-read/contracts.go
++++ b/checkout/arms/b/features/shipment-history-read/contracts.go
+@@ -1,23 +1,27 @@
+ // Package shipmenthistoryread holds the decisions of the feature shipment-history-read. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistoryread
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
++// Input needs no arguments beyond the resource key supplied by the route.
+ type Input struct{}
+ 
+ // Output is the answer.
+-type Output struct{}
++type Output struct {
++	Entries []string `json:"entries"`
++}
+ 
+ // Resource is the stored view shipment-histories the request acts on.
+-type Resource struct{}
++type Resource struct {
++	ShipmentID string   `json:"shipmentId"`
++	Customer   string   `json:"customer"`
++	Entries    []string `json:"entries"`
++}
+ 
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
+@@ -26,10 +30,17 @@ func Validate(input Input) error {
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
+-	return nil
++	// A row with only pending scans has no projected history yet.
++	if resource.ShipmentID == "" {
++		return factory.NotFound("not found")
++	}
++	if caller.Has("support") || caller.UserID == resource.Customer {
++		return nil
++	}
++	return factory.Forbidden("only the shipment's customer or support may see its history")
+ }
+ 
+ // Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	return Output{Entries: resource.Entries}, nil
+ }
+diff --git a/checkout/arms/b/features/shipment-history/contracts.go b/checkout/arms/b/features/shipment-history/contracts.go
+index 676a28f..1311f88 100644
+--- a/checkout/arms/b/features/shipment-history/contracts.go
++++ b/checkout/arms/b/features/shipment-history/contracts.go
+@@ -1,21 +1,35 @@
+ // Package shipmenthistory holds the decisions of the feature shipment-history. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistory
+ 
+-import ()
+-
+-// Event is the body of one message.
+-type Event struct{}
++// Event uses pointers to distinguish missing or null text from an empty string.
++type Event struct {
++	ShipmentID string  `json:"shipmentId"`
++	Customer   *string `json:"customer"`
++	Sequence   int64   `json:"sequence"`
++	Location   *string `json:"location"`
++}
+ 
+ // View is the read model of one key.
+-type View struct{}
++type View struct {
++	ShipmentID string   `json:"shipmentId"`
++	Customer   string   `json:"customer"`
++	Entries    []string `json:"entries"`
++}
+ 
+ // Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
+ func Order(event Event) (string, int64) {
+-	return "", 0
++	if event.Customer == nil || event.Location == nil {
++		return "", 0
++	}
++	return event.ShipmentID, event.Sequence
+ }
+ 
+ // Project returns the view after one event. The build applies each event once, in order of its sequence.
+ func Project(view View, event Event) (View, error) {
++	if event.Sequence == 1 {
++		view.ShipmentID = event.ShipmentID
++		view.Customer = *event.Customer
++	}
++	view.Entries = append(view.Entries, *event.Location)
+ 	return view, nil
+ }

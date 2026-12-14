@@ -1,0 +1,568 @@
+diff --git a/arms/a/features/send-replacement/saga.go b/arms/a/features/send-replacement/saga.go
+new file mode 100644
+index 0000000..f991e60
+--- /dev/null
++++ b/arms/a/features/send-replacement/saga.go
+@@ -0,0 +1,239 @@
++package sendreplacement
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"math/rand/v2"
++	"slices"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++// Status is zero while moving forward. On failure Order becomes the stack
++// of remaining compensations; an empty stack makes the answer final.
++type state struct {
++	ID, Tenant, Trace, Hash string
++	Input                   request
++	Deadline                time.Time
++	Status                  int
++	Order                   []string
++	Reservation, Label      string
++	Total                   platform.Money
++}
++
++func (s *service) save(ctx context.Context, st *state) error {
++	return s.deps.Store.Transaction(context.WithoutCancel(ctx), func(raw platform.Tx) error {
++		_, err := platform.Scoped(raw, st.Tenant).Put(journal, st.ID, *st, platform.Any)
++		return err
++	})
++}
++
++func (s *service) run(ctx context.Context, st *state) error {
++	if st.Status != 0 {
++		return s.undo(ctx, st)
++	}
++	forward, cancel := context.WithTimeout(ctx, st.Deadline.Sub(s.deps.Clock.Now()))
++	defer cancel()
++	for _, wave := range [][]string{{"reserve", "label", "price"}, {"capture"}} {
++		if forward.Err() != nil || !s.deps.Clock.Now().Before(st.Deadline) {
++			st.Status = 503
++			break
++		}
++		s.wave(forward, st, wave)
++		if st.Status != 0 {
++			break
++		}
++	}
++	if st.Status == 0 {
++		if err := s.commit(forward, *st); err == nil {
++			st.Status = 201
++			return nil
++		} else if errors.Is(err, context.DeadlineExceeded) {
++			st.Status = 503
++		} else {
++			st.Status = 500
++		}
++	}
++	if err := s.save(ctx, st); err != nil {
++		st.Status = 500
++	}
++	return s.undo(ctx, st)
++}
++
++type result struct {
++	step, resource string
++	total          platform.Money
++	err            error
++	crash          any
++}
++
++// Only the coordinator writes the journal. Drain all started work, including
++// successes arriving after a sibling failed, before starting compensation.
++func (s *service) wave(ctx context.Context, st *state, steps []string) {
++	results := make(chan result, len(steps))
++	count := 0
++	for _, step := range steps {
++		if slices.Contains(st.Order, step) {
++			continue
++		}
++		count++
++		go s.start(ctx, *st, step, results)
++	}
++	var crash any
++	for range count {
++		r := <-results
++		if r.crash != nil {
++			crash = r.crash
++			continue
++		}
++		if r.err == nil {
++			st.Order = append(st.Order, r.step)
++			switch r.step {
++			case "reserve":
++				st.Reservation = r.resource
++			case "label":
++				st.Label = r.resource
++			case "price":
++				st.Total = r.total
++			}
++		} else if st.Status == 0 {
++			st.Status = 503
++			if errors.Is(r.err, platform.ErrRejected) {
++				st.Status = 422
++			}
++		}
++		if st.Status != 500 && (ctx.Err() != nil || !s.deps.Clock.Now().Before(st.Deadline)) {
++			st.Status = 503
++		}
++		if err := s.save(ctx, st); err != nil {
++			st.Status = 500
++		}
++	}
++	if crash != nil {
++		panic(crash)
++	}
++}
++
++func (s *service) start(ctx context.Context, st state, step string, results chan<- result) {
++	r := result{step: step}
++	defer func() {
++		r.crash = recover()
++		results <- r
++	}()
++	req := st.Input
++	key := st.ID + ":" + step
++	r.err = s.call(ctx, step, st.Deadline, func(c context.Context) error {
++		switch step {
++		case "reserve":
++			res, err := s.deps.Inventory.Reserve(c, key, req.SKU, req.Quantity)
++			r.resource = res.ID
++			return err
++		case "label":
++			label, err := s.deps.Carrier.Label(c, key, req.Address)
++			r.resource = label.ID
++			return err
++		case "price":
++			price, err := s.deps.Catalogue.Price(c, req.SKU)
++			r.total = platform.Money{Amount: price.Amount * int64(req.Quantity), Currency: price.Currency}
++			return err
++		case "capture":
++			_, err := s.deps.Provider.Capture(c, key, st.Total)
++			return err
++		}
++		panic("unknown replacement step")
++	})
++}
++
++func (s *service) undo(ctx context.Context, st *state) error {
++	ctx = context.WithoutCancel(ctx)
++	var pending error
++	for i := len(st.Order) - 1; i >= 0; i-- {
++		step := st.Order[i]
++		if step != "price" {
++			err := s.call(ctx, step, time.Time{}, func(c context.Context) error {
++				switch step {
++				case "reserve":
++					return s.deps.Inventory.Release(c, st.Reservation)
++				case "label":
++					return s.deps.Carrier.Cancel(c, st.Label)
++				case "capture":
++					_, err := s.deps.Provider.Refund(c, st.ID+":capture", st.Total)
++					return err
++				}
++				panic("unknown compensation")
++			})
++			if err != nil {
++				pending = errors.Join(pending, err)
++				continue
++			}
++		}
++		st.Order = slices.Delete(st.Order, i, i+1)
++		if err := s.save(ctx, st); err != nil {
++			st.Status = 500
++			pending = errors.Join(pending, err)
++		}
++	}
++	return pending
++}
++
++func (s *service) commit(ctx context.Context, st state) error {
++	return s.deps.Store.Transaction(ctx, func(raw platform.Tx) error {
++		tx := platform.Scoped(raw, st.Tenant)
++		row := map[string]any{"id": st.ID, "sku": st.Input.SKU, "quantity": st.Input.Quantity}
++		if _, err := tx.Put("replacements", st.ID, row, platform.Absent); err != nil {
++			return err
++		}
++		body, _ := json.Marshal(map[string]string{"id": st.ID})
++		tx.Publish("replacement.sent", platform.Message{ID: "sent:" + st.ID, TraceID: st.Trace, Body: body})
++		st.Status = 201
++		st.Order = nil
++		if _, err := tx.Put(journal, st.ID, st, platform.Any); err != nil {
++			return err
++		}
++		if ctx.Err() != nil || !s.deps.Clock.Now().Before(st.Deadline) {
++			return context.DeadlineExceeded
++		}
++		return nil
++	})
++}
++
++func (s *service) call(ctx context.Context, step string, deadline time.Time, fn func(context.Context) error) error {
++	clock := s.deps.Clock
++	for attempt := 0; ; attempt++ {
++		timeout := 2 * time.Second
++		if !deadline.IsZero() {
++			timeout = min(timeout, deadline.Sub(clock.Now()))
++		}
++		if timeout <= 0 || ctx.Err() != nil {
++			return platform.ErrTimeout
++		}
++		// Count every failed attempt in the breaker, but retain the original
++		// error to decide whether this particular operation can be retried.
++		var failure error
++		err := s.breakers[step].Execute(ctx, func(ctx context.Context) error {
++			c, cancel := context.WithTimeout(ctx, timeout)
++			defer cancel()
++			failure = fn(c)
++			if failure != nil {
++				return platform.ErrUnavailable
++			}
++			return nil
++		})
++		if failure == nil {
++			return err
++		}
++		if attempt == 1 || !(errors.Is(failure, platform.ErrUnavailable) || errors.Is(failure, platform.ErrTimeout)) {
++			return failure
++		}
++		// Two attempts leave exactly one backoff interval.
++		wait := 200*time.Millisecond + rand.N(100*time.Millisecond)
++		if !deadline.IsZero() && !clock.Now().Add(wait).Before(deadline) {
++			return platform.ErrTimeout
++		}
++		if err := clock.Sleep(ctx, wait); err != nil {
++			return err
++		}
++	}
++}
+diff --git a/arms/a/features/send-replacement/service.go b/arms/a/features/send-replacement/service.go
+new file mode 100644
+index 0000000..b65ad86
+--- /dev/null
++++ b/arms/a/features/send-replacement/service.go
+@@ -0,0 +1,164 @@
++package sendreplacement
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	event   = "replacements.send"
++	journal = "replacement_sagas"
++)
++
++type request struct {
++	SKU      string           `json:"sku"`
++	Quantity int              `json:"quantity"`
++	Address  platform.Address `json:"address"`
++}
++
++// Optional address strings may be omitted, but JSON null isn't a string.
++func validAddressTypes(raw []byte) bool {
++	var fields struct {
++		Address struct {
++			City, PostalCode json.RawMessage
++		}
++	}
++	return json.Unmarshal(raw, &fields) == nil &&
++		string(fields.Address.City) != "null" && string(fields.Address.PostalCode) != "null"
++}
++
++type service struct {
++	deps     platform.Dependencies
++	active   sync.Map // replacement ID -> completion channel
++	breakers map[string]*resilience.Breaker
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++	s := &service{deps: deps, breakers: make(map[string]*resilience.Breaker)}
++	for _, step := range []string{"reserve", "label", "price", "capture"} {
++		s.breakers[step] = resilience.NewBreaker(deps.Clock, 4, time.Minute)
++	}
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /replacements", s.send)
++	return platform.Service{HTTP: mux, Recover: s.recoverAll}
++}
++
++func (s *service) send(w http.ResponseWriter, r *http.Request) {
++	ctx := httpkit.EnsureTrace(w, r, s.deps.Clock)
++	caller, ok := httpkit.RequireAuth(ctx, w, r, s.deps.Tokens, s.deps.Logger, event)
++	if !ok || !httpkit.RequireRole(ctx, w, caller, s.deps.Logger, event, "customer") {
++		return
++	}
++	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++	var req request
++	raw, err := httpkit.ReadJSON(r, &req)
++	if err != nil || key == "" || strings.TrimSpace(req.SKU) == "" || req.Quantity < 1 || req.Quantity > 9 ||
++		strings.TrimSpace(req.Address.Line1) == "" || strings.TrimSpace(req.Address.Country) == "" || !validAddressTypes(raw) {
++		platform.WriteError(w, 400, "valid replacement details and Idempotency-Key required")
++		httpkit.LogOutcome(ctx, s.deps.Logger, event, caller.Tenant, 400, nil)
++		return
++	}
++	identity, _ := json.Marshal([2]string{caller.Tenant, key})
++	id := fmt.Sprintf("replacement-%x", sha256.Sum256(identity))
++	st := state{ID: id, Tenant: caller.Tenant, Trace: platform.TraceID(ctx), Hash: idempotency.HashBody(raw), Input: req}
++	status, err := s.execute(ctx, st)
++	switch {
++	case errors.Is(err, httpkit.ErrIdempotencyMismatch):
++		status = httpkit.WriteError(w, err)
++	case err != nil && status == 0:
++		status = 500
++		platform.WriteError(w, status, "replacement could not be saved")
++	case status == 201:
++		platform.WriteJSON(w, status, map[string]string{"id": id})
++	default:
++		platform.WriteError(w, status, http.StatusText(status))
++	}
++	httpkit.LogOutcome(ctx, s.deps.Logger, event, caller.Tenant, status, nil)
++}
++
++// The journal doubles as the replay record. Serialize requests and startup
++// recovery for the same ID without keeping a transaction open across RPCs.
++func (s *service) execute(ctx context.Context, initial state) (int, error) {
++	done := make(chan struct{})
++	for {
++		wait, busy := s.active.LoadOrStore(initial.ID, done)
++		if !busy {
++			break
++		}
++		select {
++		case <-wait.(chan struct{}):
++		case <-ctx.Done():
++			return 0, ctx.Err()
++		}
++	}
++	defer close(done)
++	defer s.active.Delete(initial.ID)
++
++	var st state
++	err := s.deps.Store.Transaction(ctx, func(raw platform.Tx) error {
++		tx := platform.Scoped(raw, initial.Tenant)
++		if err := tx.Lock(journal, initial.ID); err != nil {
++			return err
++		}
++		_, err := tx.Get(journal, initial.ID, &st)
++		if errors.Is(err, platform.ErrNotFound) && initial.Hash != "" {
++			st = initial
++			st.Deadline = s.deps.Clock.Now().Add(5 * time.Second)
++			_, err = tx.Put(journal, st.ID, st, platform.Absent)
++		}
++		return err
++	})
++	if err != nil {
++		return 0, err
++	}
++	if initial.Hash != "" && initial.Hash != st.Hash {
++		return 0, httpkit.ErrIdempotencyMismatch
++	}
++	if st.Status == 0 || (initial.Hash == "" && len(st.Order) != 0) {
++		err = s.run(platform.WithTrace(ctx, st.Trace), &st)
++	}
++	return st.Status, err
++}
++
++func (s *service) recoverAll(ctx context.Context) error {
++	// Discover only journal identities globally; reload each through Scoped.
++	var pending []state
++	var recoveryErr error
++	err := s.deps.Store.Transaction(ctx, func(tx platform.Tx) error {
++		return tx.Scan(journal, "", func(_ string, data json.RawMessage) bool {
++			var ref struct {
++				ID, Tenant string
++				Status     int
++				Order      []string
++			}
++			if err := json.Unmarshal(data, &ref); err != nil {
++				recoveryErr = errors.Join(recoveryErr, err)
++				return true
++			}
++			if ref.Status == 0 || len(ref.Order) > 0 {
++				pending = append(pending, state{ID: ref.ID, Tenant: ref.Tenant})
++			}
++			return true
++		})
++	})
++	if err != nil {
++		return err
++	}
++	for _, ref := range pending {
++		_, err := s.execute(ctx, ref)
++		recoveryErr = errors.Join(recoveryErr, err)
++	}
++	return recoveryErr
++}
+diff --git a/arms/a/features/send-replacement/service_test.go b/arms/a/features/send-replacement/service_test.go
+new file mode 100644
+index 0000000..9e74d2a
+--- /dev/null
++++ b/arms/a/features/send-replacement/service_test.go
+@@ -0,0 +1,147 @@
++package sendreplacement_test
++
++import (
++	"context"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	replacement "github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++const body = `{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","country":"DE"}}`
++
++func post(s platform.Service, token, key, payload string) *httptest.ResponseRecorder {
++	r := httptest.NewRequest("POST", "/replacements", strings.NewReader(payload))
++	r.Header.Set("Authorization", "Bearer "+token)
++	r.Header.Set("Idempotency-Key", key)
++	r.Header.Set(platform.TraceHeader, "trace-"+token)
++	w := httptest.NewRecorder()
++	s.HTTP.ServeHTTP(w, r)
++	return w
++}
++
++func TestConcurrentReplayAndTenantIsolation(t *testing.T) {
++	w := memory.NewWorld()
++	s := replacement.NewService(w.Dependencies())
++	var wg sync.WaitGroup
++	answers := make([]string, 8)
++	for i := range answers {
++		wg.Go(func() {
++			r := post(s, "token-ana", "key", body)
++			if r.Code != 201 {
++				t.Errorf("status %d: %s", r.Code, r.Body)
++			}
++			answers[i] = r.Body.String()
++		})
++	}
++	wg.Wait()
++	for _, answer := range answers {
++		if answer != answers[0] {
++			t.Fatal("different replay responses")
++		}
++	}
++	if r := post(s, "token-ana", "key", strings.Replace(body, "sku-1", "sku-2", 1)); r.Code != 422 {
++		t.Fatalf("mismatch: %d", r.Code)
++	}
++	if r := post(s, "token-carla", "key", body); r.Code != 201 || r.Body.String() == answers[0] {
++		t.Fatalf("other tenant: %d %s", r.Code, r.Body)
++	}
++	if w.Provider.Count("capture", "") != 2 || w.Provider.Calls[0].Key == w.Provider.Calls[1].Key || len(w.Queue.On("replacement.sent")) != 2 {
++		t.Fatal("expected one independent capture and event per tenant")
++	}
++}
++
++type hookedProvider struct {
++	platform.Provider
++	afterCapture func()
++}
++
++func (p hookedProvider) Capture(ctx context.Context, key string, amount platform.Money) (platform.Receipt, error) {
++	r, err := p.Provider.Capture(ctx, key, amount)
++	p.afterCapture()
++	return r, err
++}
++
++func TestLateCaptureAndWriteFailure(t *testing.T) {
++	for _, mode := range []string{"deadline", "write"} {
++		t.Run(mode, func(t *testing.T) {
++			w := memory.NewWorld()
++			d := w.Dependencies()
++			d.Provider = hookedProvider{d.Provider, func() {
++				if mode == "deadline" {
++					w.Clock.Advance(5 * time.Second)
++				}
++			}}
++			w.Store.FailWrites("replacements", mode == "write")
++			s := replacement.NewService(d)
++			first := post(s, "token-ana", "key", body)
++			replay := post(s, "token-ana", "key", body)
++			if first.Code < 500 || (mode == "deadline" && first.Code != 503) || replay.Code != first.Code || replay.Body.String() != first.Body.String() {
++				t.Fatalf("failure/replay: %d %d", first.Code, replay.Code)
++			}
++			if w.Store.Count("replacements") != 0 || len(w.Queue.On("replacement.sent")) != 0 ||
++				w.Provider.Count("capture", "") != 1 || w.Provider.Count("refund", w.Provider.Calls[0].Key) != 1 ||
++				w.Inventory.Count("release", "") != 1 || w.Carrier.Count("cancel", "") != 1 {
++				t.Fatal("incomplete compensation or duplicate effects")
++			}
++		})
++	}
++}
++
++func TestRecoveryReusesCaptureKey(t *testing.T) {
++	w := memory.NewWorld()
++	d := w.Dependencies()
++	d.Provider = hookedProvider{d.Provider, func() { panic("crash") }}
++	func() {
++		defer func() {
++			if recover() != "crash" {
++				t.Fatal("expected crash after capture")
++			}
++		}()
++		post(replacement.NewService(d), "token-ana", "key", body)
++	}()
++	s := replacement.NewService(w.Dependencies())
++	if err := s.Recover(t.Context()); err != nil {
++		t.Fatal(err)
++	}
++	if r := post(s, "token-ana", "key", body); r.Code != 201 {
++		t.Fatalf("replay: %d", r.Code)
++	}
++	if w.Inventory.Count("reserve", "") != 1 || w.Carrier.Count("label", "") != 1 ||
++		w.Provider.Count("capture", w.Provider.Calls[0].Key) != 2 || len(w.Queue.On("replacement.sent")) != 1 {
++		t.Fatal("recovery lost progress or changed payment key")
++	}
++}
++
++func TestBreakerCountsAttemptsAndAllowsProbe(t *testing.T) {
++	w := memory.NewWorld()
++	w.Provider.Always = platform.ErrUnavailable
++	s := replacement.NewService(w.Dependencies())
++	for _, key := range []string{"a", "b", "c"} {
++		if r := post(s, "token-ana", key, body); r.Code != 503 {
++			t.Fatalf("outage: %d", r.Code)
++		}
++	}
++	if w.Provider.Count("capture", "") != 4 || len(w.Clock.Sleeps) != 2 {
++		t.Fatal("expected two attempts per request until the circuit opened")
++	}
++	for _, wait := range w.Clock.Sleeps {
++		if wait < 200*time.Millisecond || wait > 300*time.Millisecond {
++			t.Fatalf("retry waited %v", wait)
++		}
++	}
++	w.Provider.Always = nil
++	w.Clock.Advance(59 * time.Second)
++	if r := post(s, "token-ana", "d", body); r.Code != 503 || w.Provider.Count("capture", "") != 4 {
++		t.Fatal("circuit closed early")
++	}
++	w.Clock.Advance(time.Second)
++	if r := post(s, "token-ana", "e", body); r.Code != 201 || w.Provider.Count("capture", "") != 5 {
++		t.Fatal("expected a successful trial call")
++	}
++}

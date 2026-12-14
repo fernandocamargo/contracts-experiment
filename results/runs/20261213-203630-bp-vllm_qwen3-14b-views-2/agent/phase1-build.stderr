@@ -1,0 +1,64 @@
+timestamp=2026-12-13T20:36:32.830Z level=INFO run=1e935f33 message="cli starting" version=2.4.0 channel=latest local=false args="[\"serve\",\"--stdio\",\"--port\",\"0\"]" role=cli
+timestamp=2026-12-13T20:36:32.973Z level=INFO run=1e935f33 message="database schema bootstrap started" migrations=64 role=server
+timestamp=2026-12-13T20:36:32.985Z level=INFO run=1e935f33 message="database schema bootstrap completed" migrations=64 durationMs=12 role=server
+timestamp=2026-12-13T20:36:33.084Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode type=directory ignores=6 http.span=56 role=server
+timestamp=2026-12-13T20:36:33.088Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode type=directory ignores=6 http.span=60 role=server
+timestamp=2026-12-13T20:36:33.088Z level=INFO run=1e935f33 message="watcher subscribe" path=/etc type=entries ignores=0 http.span=60 role=server
+timestamp=2026-12-13T20:36:33.089Z level=INFO run=1e935f33 message="watcher started" path=/etc type=entries backend=node ignores=0 http.span=61 role=server
+timestamp=2026-12-13T20:36:33.089Z level=INFO run=1e935f33 message="watcher subscribe" path=/ type=entries ignores=0 http.span=61 role=server
+timestamp=2026-12-13T20:36:33.090Z level=INFO run=1e935f33 message="watcher started" path=/ type=entries backend=node ignores=0 http.span=62 role=server
+timestamp=2026-12-13T20:36:33.090Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv type=entries ignores=0 http.span=62 role=server
+timestamp=2026-12-13T20:36:33.090Z level=INFO run=1e935f33 message="watcher started" path=/srv type=entries backend=node ignores=0 http.span=62 role=server
+timestamp=2026-12-13T20:36:33.090Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells type=entries ignores=0 http.span=62 role=server
+timestamp=2026-12-13T20:36:33.090Z level=ERROR run=1e935f33 message="failed to watch directory" path=/srv/cells error="Error: EACCES: permission denied, watch '/srv/cells'" http.span=62 role=server
+timestamp=2026-12-13T20:36:33.091Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2 type=entries ignores=0 http.span=63 role=server
+timestamp=2026-12-13T20:36:33.091Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2 type=entries backend=node ignores=0 http.span=63 role=server
+timestamp=2026-12-13T20:36:33.092Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work type=entries ignores=0 http.span=64 role=server
+timestamp=2026-12-13T20:36:33.092Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work type=entries backend=node ignores=0 http.span=64 role=server
+timestamp=2026-12-13T20:36:33.092Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home type=entries ignores=0 http.span=64 role=server
+timestamp=2026-12-13T20:36:33.092Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home type=entries backend=node ignores=0 http.span=64 role=server
+timestamp=2026-12-13T20:36:33.099Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode type=directory backend=inotify ignores=6 http.span=71 role=server
+timestamp=2026-12-13T20:36:33.100Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode type=directory backend=inotify ignores=6 http.span=72 role=server
+timestamp=2026-12-13T20:36:33.124Z level=INFO run=1e935f33 message="location services booted" directory=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work workspaceID=undefined durationMs=94 http.span=96 role=server
+timestamp=2026-12-13T20:36:33.141Z level=INFO run=1e935f33 msg="loading plugin" id=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/plugins/check-after-edit.ts entrypoint=file:///srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/plugins/check-after-edit.ts http.span=113 role=server
+timestamp=2026-12-13T20:36:33.144Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/plugins/check-after-edit.ts type=file ignores=0 http.span=116 role=server
+timestamp=2026-12-13T20:36:33.145Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/plugins/check-after-edit.ts type=file backend=node ignores=0 http.span=117 role=server
+timestamp=2026-12-13T20:36:34.516Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/AGENTS.md type=file ignores=0
+timestamp=2026-12-13T20:36:34.517Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/AGENTS.md type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T20:36:34.517Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/AGENTS.md type=file ignores=0
+timestamp=2026-12-13T20:36:34.517Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/AGENTS.md type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T20:36:34.521Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells type=entries ignores=0 http.span=1493 role=server
+timestamp=2026-12-13T20:36:34.522Z level=ERROR run=1e935f33 message="failed to watch directory" path=/srv/cells error="Error: EACCES: permission denied, watch '/srv/cells'" http.span=1494 role=server
+timestamp=2026-12-13T20:36:34.525Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/AGENTS.md type=file ignores=0
+timestamp=2026-12-13T20:36:34.540Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/skill type=file ignores=0
+timestamp=2026-12-13T20:36:34.541Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/skill type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T20:36:34.541Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/skills type=file ignores=0
+timestamp=2026-12-13T20:36:34.542Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/skills type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T20:36:34.542Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/skill type=file ignores=0
+timestamp=2026-12-13T20:36:34.542Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/skill type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T20:36:34.543Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/skills type=directory ignores=8
+timestamp=2026-12-13T20:36:34.545Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/skills type=directory backend=inotify ignores=8 role=server
+timestamp=2026-12-13T20:36:34.571Z level=INFO run=1e935f33 message=event event.id=evt_2711f1e8b001368aOnyt7368wH event.created=1797194194571 event.type=provider.updated event.location.directory=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work event.location.workspaceID=undefined event.data={} http.span=1543 role=server
+timestamp=2026-12-13T20:36:34.574Z level=INFO run=1e935f33 message=event event.id=evt_2711f1e8e001DdCYhKOTGe3Vrr event.created=1797194194574 event.type=model.updated event.location.directory=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work event.location.workspaceID=undefined event.data={} http.span=1546 role=server
+timestamp=2026-12-13T20:36:34.653Z level=INFO run=1e935f33 message=event event.id=evt_2711f1edd001q9L3SfJwG21ugk event.created=1797194194653 event.type=agent.updated event.location.directory=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work event.location.workspaceID=undefined event.data={} http.span=1625 role=server
+timestamp=2026-12-13T20:36:34.653Z level=INFO run=1e935f33 message=event event.id=evt_2711f1edd002NtvBM1dH4X0KcF event.created=1797194194653 event.type=command.updated event.location.directory=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work event.location.workspaceID=undefined event.data={} http.span=1625 role=server
+timestamp=2026-12-13T20:36:34.682Z level=INFO run=1e935f33 message="watcher subscribe" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.git/HEAD type=file ignores=0 http.span=1654 role=server
+timestamp=2026-12-13T20:36:34.682Z level=INFO run=1e935f33 message="watcher started" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.git/HEAD type=file backend=node ignores=0 http.span=1654 role=server
+timestamp=2026-12-13T20:39:52.784Z level=INFO run=1e935f33 message="Sent HTTP response" http.span=199288 role=server http.method=GET http.url=/api/event http.status=200
+timestamp=2026-12-13T20:39:52.803Z level=INFO run=1e935f33 message="shutdown started" signal=SIGTERM role=cli
+timestamp=2026-12-13T20:39:52.803Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.git/HEAD type=file http.span=199775 role=server
+timestamp=2026-12-13T20:39:52.853Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/plugins/check-after-edit.ts type=file http.span=199825 role=server
+timestamp=2026-12-13T20:39:52.856Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/skill type=file role=server
+timestamp=2026-12-13T20:39:52.856Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/skills type=file role=server
+timestamp=2026-12-13T20:39:52.856Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/skill type=file role=server
+timestamp=2026-12-13T20:39:52.856Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode/skills type=directory role=server
+timestamp=2026-12-13T20:39:52.860Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode/AGENTS.md type=file role=server
+timestamp=2026-12-13T20:39:52.860Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/AGENTS.md type=file role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/etc type=entries http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/ type=entries http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/srv type=entries http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2 type=entries http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work type=entries http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home type=entries http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.874Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/home/.config/opencode type=directory http.span=199846 role=server
+timestamp=2026-12-13T20:39:52.877Z level=INFO run=1e935f33 message="watcher stopped" path=/srv/cells/20261213-203630-bp-vllm_qwen3-14b-views-2/work/.opencode type=directory http.span=199849 role=server

@@ -1,0 +1,15 @@
+go: downloading github.com/gorilla/mux v1.8.1
+arms/a/features/shipment-history/shipment_history.go:14:2: no required module provides package github.com/fernandocamargo/checkout/platform; to add it:
+	go get github.com/fernandocamargo/checkout/platform
+arms/a/features/shipment-history/shipment_history.go:20:2: no required module provides package github.com/fernandocamargo/checkout/platform/httputil; to add it:
+	go get github.com/fernandocamargo/checkout/platform/httputil
+arms/a/features/shipment-history/shipment_history.go:15:2: no required module provides package github.com/fernandocamargo/checkout/platform/log; to add it:
+	go get github.com/fernandocamargo/checkout/platform/log
+arms/a/features/shipment-history/shipment_history.go:16:2: no required module provides package github.com/fernandocamargo/checkout/platform/messaging; to add it:
+	go get github.com/fernandocamargo/checkout/platform/messaging
+arms/a/features/shipment-history/shipment_history.go:17:2: no required module provides package github.com/fernandocamargo/checkout/platform/queue; to add it:
+	go get github.com/fernandocamargo/checkout/platform/queue
+arms/a/features/shipment-history/shipment_history.go:18:2: no required module provides package github.com/fernandocamargo/checkout/platform/tenant; to add it:
+	go get github.com/fernandocamargo/checkout/platform/tenant
+arms/a/features/shipment-history/shipment_history.go:19:2: no required module provides package github.com/fernandocamargo/checkout/platform/trace; to add it:
+	go get github.com/fernandocamargo/checkout/platform/trace

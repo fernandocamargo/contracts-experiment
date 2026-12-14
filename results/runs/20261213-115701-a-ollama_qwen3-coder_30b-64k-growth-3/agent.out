@@ -1,0 +1,6 @@
+Way A workspace ready: AGENTS.md, opencode.json, .opencode/, and .opencode/bin/rulecheck installed.
+[way-a] Starting phase1-build (model=ollama/qwen3-coder:30b-64k, remaining=3600s, turns_left=250, steps=250)
+[way-a] Finished phase1-build (exit=0, phase_turns=90, total_turns=90/250, log=/srv/cells/20261213-115701-a-ollama_qwen3-coder_30b-64k-growth-3/agent/phase1-build.jsonl)
+[way-a] Checks passed after Phase 1 + 0 repair round(s) (turns=90/250).
+ALL CHECKS PASSED (go build, go vet, rulecheck, feature tests, go test -race)
+[way-a] Run complete (turns=90/250). Transcripts saved in: /srv/cells/20261213-115701-a-ollama_qwen3-coder_30b-64k-growth-3/agent

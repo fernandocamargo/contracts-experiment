@@ -1,0 +1,71 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..148d8ef 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,23 +1,59 @@
+ // Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+-	"context"
+-	"errors"
++    "context"
++    "errors"
++    "strings"
+ 
+-	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++    "github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ )
+ 
+ // Event is the body of one message.
+-type Event struct{}
++// The fields match the JSON payload:
++// {"eventId": "e1", "customer": "k1", "amount": 120}
++type Event struct {
++    EventID string `json:"eventId"`
++    Customer string `json:"customer"`
++    Amount int `json:"amount"`
++}
+ 
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++    return event.EventID
+ }
+ 
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++    // Basic validation according to the spec.
++    if strings.TrimSpace(event.EventID) == "" {
++        return platform.FieldError{Field: "eventId", Message: "must be non-empty"}
++    }
++    if event.Amount <= 0 || event.Amount > 10000 {
++        return platform.FieldError{Field: "amount", Message: "must be between 1 and 10000"}
++    }
++
++    type balance struct {
++        Customer string `json:"customer"`
++        Balance int `json:"balance"`
++    }
++    var existing balance
++    _, err := env.Tx.Get("balances", event.Customer, &existing)
++    if err != nil && errors.Is(err, platform.ErrNotFound) {
++        // No row yet; create it.
++        newRow := balance{Customer: event.Customer, Balance: event.Amount}
++        if _, putErr := env.Tx.Put("balances", event.Customer, newRow, platform.Absent); putErr != nil {
++            return putErr
++        }
++        return nil
++    } else if err != nil {
++        return err
++    }
++    // Row exists; add amount.
++    existing.Balance += event.Amount
++    if _, putErr := env.Tx.Put("balances", event.Customer, existing, platform.Any); putErr != nil {
++        return putErr
++    }
++    return nil
+ }

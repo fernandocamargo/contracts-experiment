@@ -1,0 +1,48 @@
+{
+ "arm": "c",
+ "model": "ollama/gpt-oss:20b-64k",
+ "task": "sagas-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 15,
+ "hidden_total": 25,
+ "all_pass": false,
+ "failed_checks": [
+  "every_step_succeeds",
+  "a_crash_before_the_step_reserve",
+  "a_crash_after_the_step_reserve",
+  "a_crash_before_the_step_label",
+  "a_crash_after_the_step_label",
+  "a_crash_before_the_step_price",
+  "a_crash_after_the_step_price",
+  "a_crash_before_the_step_capture",
+  "a_crash_after_the_step_capture",
+  "tenants"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 84,
+ "lines_removed": 18,
+ "seconds": 198,
+ "tokens": {
+  "input": 112565,
+  "output": 3682
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 10,
+ "failed_answers": {
+  "go_parse": 2
+ },
+ "unassigned_share": 0.9940433643078389,
+ "variant": "C-repaired",
+ "build_runs": null,
+ "repeated_helpers": 13,
+ "dropped_quotes": 0,
+ "driver_status": "passed",
+ "token_scan": 0
+}

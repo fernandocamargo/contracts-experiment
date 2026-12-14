@@ -1,0 +1,144 @@
+diff --git a/arms/a/features/shipment-history/package.go b/arms/a/features/shipment-history/package.go
+new file mode 100644
+index 0000000..51e4ff0
+--- /dev/null
++++ b/arms/a/features/shipment-history/package.go
+@@ -0,0 +1 @@
++package shipmenthistory
+diff --git a/arms/a/features/shipment-history/service.go b/arms/a/features/shipment-history/service.go
+new file mode 100644
+index 0000000..8d68913
+--- /dev/null
++++ b/arms/a/features/shipment-history/service.go
+@@ -0,0 +1,131 @@
++package shipmenthistory
++
++import (
++    "context"
++    "encoding/json"
++    "errors"
++    "fmt"
++    "strings"
++    "net/http"
++
++    "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++    "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++// constants for event names and topic
++const (
++    topic        = "shipment.scanned"
++    consumerName = "shipment_history"
++    queryEvent   = "shipment.history.get"
++    tableHist    = "shipment_histories"
++)
++
++// ShipmentEvent represents a scanned event.
++type ShipmentEvent struct {
++    ShipmentID string `json:"shipmentId"`
++    Customer   string `json:"customer"`
++    Sequence   int64  `json:"sequence"`
++    Location   string `json:"location"`
++}
++
++// historyRow is the order-row stored by consumer.
++type historyRow struct {
++    Entries []string          
++    Customer string            
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++    // Consumer for shipment.scanned topics
++    consume := func(ctx context.Context, msg platform.Message) error {
++        var evt ShipmentEvent
++        if err := json.Unmarshal(msg.Body, &evt); err != nil {
++            return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++        }
++        // validate required fields
++        if strings.TrimSpace(evt.ShipmentID) == "" || strings.TrimSpace(evt.Customer) == "" || strings.TrimSpace(evt.Location) == "" || evt.Sequence < 1 {
++            return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event")
++        }
++
++        // Use dedup key same as sequence+shipment to avoid duplicate seq
++        eventID := fmt.Sprintf("%s|%d", evt.ShipmentID, evt.Sequence)
++        return consumer.ProcessOnce(
++            ctx,
++            deps,
++            consumerName,
++            msg,
++            eventID,
++            3,
++            nil,
++            func(_ context.Context, tx platform.Tx) error {
++                // Use scoped transaction for tenant
++                tx = platform.Scoped(tx, msg.Tenant)
++                _, err := consumer.ApplyOrdered(
++                    tx,
++                    tableHist,
++                    evt.ShipmentID,
++                    evt.Sequence,
++                    func(cur json.RawMessage) (any, error) {
++                        var row historyRow
++                        if cur != nil && len(cur) > 0 {
++                            if err := json.Unmarshal(cur, &row); err != nil {
++                                return nil, fmt.Errorf("invalid row data: %w", err)
++                            }
++                        }
++                        // Ensure sequential
++                        if evt.Sequence == int64(len(row.Entries)+1) {
++                            row.Entries = append(row.Entries, evt.Location)
++                        } else {
++                            // Out-of-order event is ignored; it will be processed again when in order.
++                        }
++                        // Store customer id at first occurrence
++                        if row.Customer == "" {
++                            row.Customer = evt.Customer
++                        }
++                        return row, nil
++                    },
++                )
++                return err
++            },
++        )
++    }
++
++    mux := http.NewServeMux()
++    mux.HandleFunc("GET /shipments/{id}/history", func(w http.ResponseWriter, r *http.Request) {
++        ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++        caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, queryEvent)
++        if !ok {
++            return
++        }
++        if !httpkit.RequireRole(ctx, w, caller, deps.Logger, queryEvent, "customer", "support") {
++            return
++        }
++        shipmentID := r.PathValue("id")
++        var row historyRow
++        err := deps.Store.Transaction(ctx, func(tx platform.Tx) error {
++            tx = platform.Scoped(tx, caller.Tenant)
++            _, err := consumer.ReadOrdered(tx, tableHist, shipmentID, &row)
++            return err
++        })
++        if err != nil {
++            if errors.Is(err, platform.ErrNotFound) {
++                status := httpkit.WriteError(w, platform.ErrNotFound)
++                httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, status, nil)
++                return
++            }
++            status := httpkit.WriteError(w, err)
++            httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, status, nil)
++            return
++        }
++        // Authorization: customer must own
++        if caller.Has("customer") && row.Customer != caller.UserID {
++            platform.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
++            httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, http.StatusForbidden, nil)
++            return
++        }
++        platform.WriteJSON(w, http.StatusOK, map[string]any{"entries": row.Entries})
++        httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, http.StatusOK, nil)
++    })
++
++    return platform.Service{HTTP: mux, Consumers: map[string]platform.Handler{topic: consume}}
++}

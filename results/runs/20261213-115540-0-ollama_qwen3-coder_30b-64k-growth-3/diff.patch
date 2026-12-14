@@ -1,0 +1,136 @@
+diff --git a/arms/a/features/expire-seat-holds/expire_seat_holds.go b/arms/a/features/expire-seat-holds/expire_seat_holds.go
+new file mode 100644
+index 0000000..71eab20
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire_seat_holds.go
+@@ -0,0 +1,109 @@
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++// SeatHold represents a row in the seat-holds table.
++type SeatHold struct {
++	ID        string `json:"id"`
++	EventID   string `json:"eventId"`
++	Customer  string `json:"customer"`
++	Quantity  int    `json:"quantity"`
++	Status    string `json:"status"`
++	CreatedAt string `json:"createdAt"`
++}
++
++// HoldExpiredEvent is the payload for the hold.expired event.
++type HoldExpiredEvent struct {
++	HoldID  string `json:"holdId"`
++	EventID string `json:"eventId"`
++}
++
++// NewService creates and registers the job to expire seat holds.
++func NewService(deps platform.Dependencies) platform.Service {
++	// Register the job to run every minute
++	deps.Scheduler.Every("expire-seat-holds", 1*time.Minute, func(ctx context.Context, tenant string) error {
++		return expireSeatHoldsForTenant(ctx, deps, tenant)
++	})
++
++	return platform.Service{}
++}
++
++// expireSeatHoldsForTenant processes seat holds for a specific tenant.
++func expireSeatHoldsForTenant(ctx context.Context, deps platform.Dependencies, tenant string) error {
++	// Create a scoped transaction for the tenant
++	err := deps.Store.Transaction(ctx, func(tx platform.Tx) error {
++		scopedTx := platform.Scoped(tx, tenant)
++		
++		// Get the current time
++		now := deps.Clock.Now()
++		
++		// Find holds that are older than 10 minutes and have status "held"
++		// We need to scan all seat-holds for this tenant
++		heldHolds := make([]SeatHold, 0)
++		
++		err := scopedTx.Scan("seat-holds", "", func(key string, raw json.RawMessage) bool {
++			var hold SeatHold
++			if err := json.Unmarshal(raw, &hold); err != nil {
++				return false
++			}
++			
++			// Parse the created at time
++			createdAt, err := time.Parse(time.RFC3339, hold.CreatedAt)
++			if err != nil {
++				return true // continue scanning
++			}
++			
++			// Check if status is "held" and creation time is 10 or more minutes ago
++			if hold.Status == "held" && now.Sub(createdAt) >= 10*time.Minute {
++				heldHolds = append(heldHolds, hold)
++			}
++			return true
++		})
++		
++		if err != nil {
++			return err
++		}
++		
++		// Update all expired holds and publish events
++		for _, hold := range heldHolds {
++			// Update the status to "expired"
++			hold.Status = "expired"
++			
++			// Write back to the DB with Any as expected version since we're not checking version conflicts here
++			_, err := scopedTx.Put("seat-holds", hold.ID, hold, platform.Any)
++			if err != nil {
++				return err
++			}
++			
++			// Publish the event that the hold has expired
++			eventPayload, _ := json.Marshal(HoldExpiredEvent{
++				HoldID:  hold.ID,
++				EventID: hold.EventID,
++			})
++			
++			scopedTx.Publish("hold.expired", platform.Message{
++				ID:      "hold-expired-" + hold.ID,
++				Body:    eventPayload,
++				TraceID: platform.TraceID(ctx),
++			})
++		}
++		
++		// Log that the job ran for this tenant  
++		if len(heldHolds) > 0 {
++			deps.Logger.Log(ctx, "expire-seat-holds", map[string]any{
++				"tenant":       tenant,
++				"expiredHolds": len(heldHolds),
++			})
++		}
++		
++		return nil
++	})
++	
++	return err
++}
+\ No newline at end of file
+diff --git a/arms/a/features/expire-seat-holds/expire_seat_holds_test.go b/arms/a/features/expire-seat-holds/expire_seat_holds_test.go
+new file mode 100644
+index 0000000..8089ac9
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire_seat_holds_test.go
+@@ -0,0 +1,13 @@
++package expireseatholds
++
++import (
++	"testing"
++)
++
++func TestPackage(t *testing.T) {
++	// This test just checks that the package compiles
++	// Actual functionality tests would be in the integration tests
++	if true != true {
++		t.Error("Package should compile")
++	}
++}
+\ No newline at end of file

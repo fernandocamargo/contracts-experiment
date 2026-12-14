@@ -1,0 +1,151 @@
+diff --git a/arms/a/features/expire-seat-holds/expire.go b/arms/a/features/expire-seat-holds/expire.go
+new file mode 100644
+index 0000000..0b61501
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire.go
+@@ -0,0 +1,63 @@
++package expireseatholds
++
++import (
++    "context"
++    "encoding/json"
++    "time"
++)
++
++import "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++
++// SeatHold represents a row in the seat-holds table.
++type SeatHold struct {
++    ID        string    `json:"id"`
++    EventID   string    `json:"eventId"`
++    Customer  string    `json:"customer"`
++    Quantity  int       `json:"quantity"`
++    Status    string    `json:"status"`
++    CreatedAt time.Time `json:"createdAt"`
++}
++
++// ExpiredEvent is published when a hold expires.
++type ExpiredEvent struct {
++    HoldID  string `json:"holdId"`
++    EventID string `json:"eventId"`
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++    deps.Scheduler.Every("expire-seat-holds", time.Minute, func(ctx context.Context, tenant string) error {
++        return expireJob(ctx, deps, tenant)
++    })
++    return platform.Service{}
++}
++
++func expireJob(ctx context.Context, deps platform.Dependencies, tenant string) error {
++    return deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++        tx := platform.Scoped(rawTx, tenant)
++        now := deps.Clock.Now()
++        threshold := now.Add(-10 * time.Minute)
++
++        var updated int
++        if err := tx.Scan("seat-holds", "", func(key string, raw json.RawMessage) bool {
++            var hold SeatHold
++            if err := json.Unmarshal(raw, &hold); err != nil {
++                return true
++            }
++            if hold.Status == "held" && !hold.CreatedAt.After(threshold) { // expired or exactly threshold
++                _ = tx.Lock("seat-holds", key)
++                hold.Status = "expired"
++                if _, err := tx.Put("seat-holds", key, &hold, platform.Any); err != nil {
++                    return false
++                }
++                payload, _ := json.Marshal(ExpiredEvent{HoldID: hold.ID, EventID: hold.EventID})
++                tx.Publish("hold.expired", platform.Message{Body: payload})
++                updated++
++            }
++            return true
++        }); err != nil {
++            return err
++        }
++        deps.Logger.Log(ctx, "expire-seat-holds-job", map[string]any{"tenant": tenant, "updated": updated})
++        return nil
++    })
++}
+diff --git a/arms/a/features/expire-seat-holds/expire_test.go b/arms/a/features/expire-seat-holds/expire_test.go
+new file mode 100644
+index 0000000..55e4c5b
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire_test.go
+@@ -0,0 +1,76 @@
++package expireseatholds_test
++
++import (
++    "context"
++    "encoding/json"
++    "testing"
++    "time"
++
++    "github.com/fernandocamargo/contracts-experiment/arms/a/features/expire-seat-holds"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++func TestExpireSeatHoldsJob(t *testing.T) {
++    w := memory.NewWorld()
++    // Create expired hold and active hold for tenant acme.
++    holds := []expireseatholds.SeatHold{
++        {ID: "h1", EventID: "ev1", Customer: "ana", Quantity: 2, Status: "held", CreatedAt: w.Clock.Now().Add(-15 * time.Minute)},
++        {ID: "h2", EventID: "ev2", Customer: "bruno", Quantity: 1, Status: "held", CreatedAt: w.Clock.Now().Add(-5 * time.Minute)},
++    }
++    for _, h := range holds {
++        err := w.Store.Transaction(context.TODO(), func(rawTx platform.Tx) error {
++            tx := platform.Scoped(rawTx, "acme")
++            _, err := tx.Put("seat-holds", h.ID, &h, platform.Any)
++            return err
++        })
++        if err != nil {t.Fatalf("write failed: %v", err)}
++    }
++
++    // Wire feature.
++    expireseatholds.NewService(w.Dependencies())
++
++    ctx := context.TODO()
++    w.Clock.Advance(1 * time.Minute)
++    if err := w.Scheduler.Run(ctx); err != nil {
++        t.Fatalf("scheduler run failed: %v", err)
++    }
++
++    var h1 expireseatholds.SeatHold
++    if _, ok := w.Store.Read("seat-holds", "acme|h1", &h1); !ok { // read with tenant prefix? but Read uses raw store not scoped. Use raw key.
++        t.Fatalf("hold h1 missing")
++    }
++    if h1.Status != "expired" {
++        t.Errorf("expected h1 status 'expired', got %s", h1.Status)
++    }
++
++    var h2 expireseatholds.SeatHold
++    if _, ok := w.Store.Read("seat-holds", "acme|h2", &h2); !ok {
++        t.Fatalf("hold h2 missing")
++    }
++    if h2.Status != "held" {
++        t.Errorf("expected h2 status 'held', got %s", h2.Status)
++    }
++
++    events := w.Queue.On("hold.expired")
++    if len(events) != 1 {
++        t.Fatalf("expected 1 hold.expired event, got %d", len(events))
++    }
++    var payload expireseatholds.ExpiredEvent
++    if err := json.Unmarshal(events[0].Body, &payload); err != nil {
++        t.Fatalf("invalid event body: %v", err)
++    }
++    if payload.HoldID != "h1" || payload.EventID != "ev1" {
++        t.Errorf("unexpected event payload %+v", payload)
++    }
++
++    w.Clock.Advance(1 * time.Minute)
++    if err := w.Scheduler.Run(ctx); err != nil {t.Fatalf("second run failed %v", err)}
++    if len(w.Queue.On("hold.expired")) != 1 {
++        t.Errorf("expected still 1 event after second run, got %d", len(w.Queue.On("hold.expired")))
++    }
++
++    if len(w.Logger.Lines) != 4 {
++        t.Fatalf("expected 4 log lines, got %d", len(w.Logger.Lines))
++    }
++}

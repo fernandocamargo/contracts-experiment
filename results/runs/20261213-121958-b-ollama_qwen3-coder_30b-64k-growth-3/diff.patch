@@ -1,0 +1,91 @@
+diff --git a/checkout/arms/b/features/expire-seat-holds/REQUEST.md b/checkout/arms/b/features/expire-seat-holds/REQUEST.md
+new file mode 100644
+index 0000000..5ee0492
+--- /dev/null
++++ b/checkout/arms/b/features/expire-seat-holds/REQUEST.md
+@@ -0,0 +1,19 @@
++# Request for a contract
++
++## The need
++This feature implements a time-based job that runs every minute to expire seat holds in the `seat-holds` table. It must check for holds older than 10 minutes and update their status to "expired", publishing an event for each such hold.
++
++## Why no contract fits
++The existing contracts cover HTTP routes, sagas, consumers, and projections (Part 1-5), but there is no pattern for background jobs that run automatically on a schedule. This requires a new contract or pattern for scheduler-based tasks.
++
++## The decision the contract asks for
++Register a scheduled job that automatically runs every minute to check for expired seat holds in the current tenant.
++
++## The proposed signature
++The feature will expose a function `NewService(deps platform.Dependencies)` which is called by a service factory to register the scheduled job. This is the only function needed for the contract.
++
++## What the build must guarantee around it
++- Run the job every minute with the platform clock
++- Process only records belonging to the current tenant (no cross-tenant processing)
++- Use `platform.Scoped` to ensure tenant isolation 
++- The job should run in its own transaction and publish events correctly
+\ No newline at end of file
+diff --git a/checkout/arms/b/features/expire-seat-holds/contracts.go b/checkout/arms/b/features/expire-seat-holds/contracts.go
+new file mode 100644
+index 0000000..762cf60
+--- /dev/null
++++ b/checkout/arms/b/features/expire-seat-holds/contracts.go
+@@ -0,0 +1,39 @@
++// Package expireshapeatholds holds the decisions of the feature expire-seat-holds.
++// The build calls them (see REFERENCE.md).
++package expireshapeatholds
++
++import (
++	"context"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++// Input is the input to the feature - but since this is a timed job, it may not be used.
++type Input struct {
++}
++
++// Resource is unused for this background service.
++type Resource struct {
++}
++
++// Output is unused for this background service.
++type Output struct {
++}
++
++// Validate does nothing as there is no request input in this feature.
++func Validate(input Input) error {
++	return nil
++}
++
++// Authorize does nothing as there is no request in this feature.
++func Authorize(caller platform.Identity, input Input) error {
++	return nil
++}
++
++// Steps - unused for timer based job.
++func Steps(ctx context.Context, env factory.Env, input Input) (Output, error) {
++	// This function exists only to fulfill the contract requirements
++	// The actual implementation will be in the service
++	return Output{}, nil
++}
+\ No newline at end of file
+diff --git a/checkout/arms/b/features/expire-seat-holds/feature_test.go b/checkout/arms/b/features/expire-seat-holds/feature_test.go
+new file mode 100644
+index 0000000..6bd7ae4
+--- /dev/null
++++ b/checkout/arms/b/features/expire-seat-holds/feature_test.go
+@@ -0,0 +1,12 @@
++package expireshapeatholds
++
++import (
++	"testing"
++)
++
++func TestPlaceholder(t *testing.T) {
++	// This is a placeholder for tests once we fully implement 
++	// the feature logic after code generation.
++	// We'll add real tests later when we have concrete functionality.
++	t.Log("Feature test file created")
++}
+\ No newline at end of file

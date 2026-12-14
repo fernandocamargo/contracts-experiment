@@ -1,0 +1,200 @@
+diff --git a/checkout/arms/b/features/send-replacement/contracts.go b/checkout/arms/b/features/send-replacement/contracts.go
+index de41b81..f259202 100644
+--- a/checkout/arms/b/features/send-replacement/contracts.go
++++ b/checkout/arms/b/features/send-replacement/contracts.go
+@@ -1,31 +1,32 @@
+-// Package sendreplacement holds the decisions of the feature send-replacement. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package sendreplacement
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
+-
+-// State is what the saga's steps know and remember. It is stored after each step.
+-type State struct{}
+-
+-// Output is the answer.
+-type Output struct{}
+-
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
++	switch {
++	case input.SKU == "":
++		return platform.FieldError{Field: "sku", Message: "is required"}
++	case input.Quantity < 1 || input.Quantity > 9:
++		return platform.FieldError{Field: "quantity", Message: "must be from 1 to 9"}
++	case len(input.Address.Line1) == 0:
++		return platform.FieldError{Field: "address.line1", Message: "is required"}
++	case len(input.Address.Country) != 2:
++		return platform.FieldError{Field: "address.country", Message: "must be a two-letter country code"}
++	}
+ 	return nil
+ }
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this. The build answers 403.
+ func Authorize(caller platform.Identity, input Input) error {
++	if !caller.Has("customer") {
++		return factory.Forbidden("must have customer role")
++	}
+ 	return nil
+ }
+ 
+@@ -34,6 +35,74 @@ func Same(input Input) any {
+ 	return input
+ }
+ 
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	return err == nil || err == platform.ErrRejected
++}
++
++// StepFraud refuses a risky order.
++func StepFraud(ctx context.Context, services factory.Services, key string, state *State) error {
++	score, err := services.Fraud.Score(ctx, key, state.Price)
++	if err != nil {
++		return err
++	}
++	if score > 80 {
++		return factory.Unprocessable("the order was refused")
++	}
++	state.Score = score
++	return nil
++}
++
++// StepAuthorize holds the money.
++func StepAuthorize(ctx context.Context, services factory.Services, key string, state *State) error {
++	receipt, err := services.Provider.Authorize(ctx, key, state.Price)
++	state.Authorization = receipt.ID
++	return err
++}
++
++// UndoAuthorize releases the money.
++func UndoAuthorize(ctx context.Context, services factory.Services, key string, state State) error {
++	return services.Provider.Void(ctx, state.Authorization)
++}
++
++// StepShip creates the shipment.
++func StepShip(ctx context.Context, services factory.Services, key string, state *State) error {
++	label, err := services.Carrier.Label(ctx, key, state.Address)
++	state.Label = label.ID
++	return err
++}
++
++// UndoShip cancels the shipment.
++func UndoShip(ctx context.Context, services factory.Services, key string, state State) error {
++	return services.Carrier.Cancel(ctx, state.Label)
++}
++
++type sequence struct {
++	Next int64 `json:"next"`
++}
++
++type Input struct {
++	SKU      string           "json:\"\\\"sku\\\"\""
++	Quantity int              "json:\"\\\"quantity\\\"\""
++	Address  platform.Address "json:\"\\\"address\\\"\""
++}
++
++type State struct {
++	Customer      string           "json:\"\\\"customer\\\"\""
++	SKU           string           "json:\"\\\"sku\\\"\""
++	Quantity      int              "json:\"\\\"quantity\\\"\""
++	Address       platform.Address "json:\"\\\"address\\\"\""
++	Price         platform.Money   "json:\"\\\"price\\\"\""
++	Score         int              "json:\"\\\"score\\\"\""
++	Reservation   string           "json:\"\\\"reservation,omitempty\\\"\""
++	Authorization string           "json:\"\\\"authorization,omitempty\\\"\""
++	Label         string           "json:\"\\\"label,omitempty\\\"\""
++}
++
++type Output struct {
++	ID string "json:\"\\\"id\\\"\""
++}
++
+ // Begin returns the saga's first state.
+ func Begin(caller platform.Identity, input Input) State {
+ 	return State{}
+@@ -41,40 +110,67 @@ func Begin(caller platform.Identity, input Input) State {
+ 
+ // StepReserve is the step "reserve". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepReserve(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	reservation, err := services.Inventory.Reserve(ctx, key, state.SKU, state.Quantity)
++	if err != nil {
++		return err
++	}
++	state.Reservation = reservation.ID
++	return nil
+ }
+ 
+ // UndoReserve undoes the step "reserve" when a later step fails. key is the step's key.
+ func UndoReserve(ctx context.Context, services factory.Services, key string, state State) error {
+-	return errors.New("not decided yet")
++	return services.Inventory.Release(ctx, state.Reservation)
+ }
+ 
+ // StepLabel is the step "label". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepLabel(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	label, err := services.Carrier.Label(ctx, key, state.Address)
++	if err != nil {
++		return err
++	}
++	state.Label = label.ID
++	return nil
+ }
+ 
+ // UndoLabel undoes the step "label" when a later step fails. key is the step's key.
+ func UndoLabel(ctx context.Context, services factory.Services, key string, state State) error {
+-	return errors.New("not decided yet")
++	return services.Carrier.Cancel(ctx, state.Label)
+ }
+ 
+ // StepPrice is the step "price". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepPrice(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	price, err := services.Catalogue.Price(ctx, state.SKU)
++	if err != nil {
++		return err
++	}
++	state.Price = platform.Money{Amount: price.Amount * int64(state.Quantity), Currency: price.Currency}
++	return nil
+ }
+ 
+ // StepCapture is the step "capture". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepCapture(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	receipt, err := services.Provider.Capture(ctx, key, state.Price)
++	if err != nil {
++		return err
++	}
++	state.Authorization = receipt.ID
++	return nil
+ }
+ 
+ // UndoCapture undoes the step "capture" when a later step fails. key is the step's key.
+ func UndoCapture(ctx context.Context, services factory.Services, key string, state State) error {
+-	return errors.New("not decided yet")
++	_, err := services.Provider.Refund(ctx, key, state.Price)
++	return err
+ }
+ 
+ // Finish writes the result after the last step, in one transaction, and returns the answer. id is the saga's id. An error undoes every step.
+ func Finish(ctx context.Context, env factory.Env, id string, state State) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	if _, err := env.Tx.Put("replacements", id, state, platform.Absent); err != nil {
++		return Output{}, err
++	}
++	if err := env.Publish("replacement.sent", map[string]string{"id": id}); err != nil {
++		return Output{}, err
++	}
++	return Output{ID: id}, nil
+ }

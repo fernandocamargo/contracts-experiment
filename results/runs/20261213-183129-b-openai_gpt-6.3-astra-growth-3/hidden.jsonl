@@ -1,0 +1,7 @@
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds","Action":"build-output","Output":"# github.com/fernandocamargo/contracts-experiment/checkout/zzcheck\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds","Action":"build-output","Output":"checkout/zzcheck/hidden_test.go:6:2: no required module provides package github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds; to add it:\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds","Action":"build-output","Output":"\tgo get github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds","Action":"build-fail"}
+{"Time":"2026-12-13T18:32:09.293097+01:00","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-13T18:32:09.293118+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck [setup failed]\n","OutputType":"frame"}
+{"Time":"2026-12-13T18:32:09.293124+01:00","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0,"FailedBuild":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/expire-seat-holds"}

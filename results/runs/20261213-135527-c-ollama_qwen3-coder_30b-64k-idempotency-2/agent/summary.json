@@ -1,0 +1,23 @@
+{
+  "variant": "",
+  "status": "stalled: two repairs left the same finding for checkout/arms/b/features/refund-payment#Validate",
+  "calls": 9,
+  "failed_answers": {
+    "refused": 3
+  },
+  "unassigned_share": 0.9878721058434399,
+  "edit_errors": 0,
+  "repeated_helpers": 8,
+  "dropped_quotes": 5,
+  "findings": [
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/refund-payment",
+      "file": null,
+      "line": null,
+      "code": "refused",
+      "message": "duplicate declaration currency",
+      "owner": "checkout/arms/b/features/refund-payment#Validate"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+ "arm": "a",
+ "model": "anthropic/claude-sonnet-5-5",
+ "task": "growth-3",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 1,
+ "hidden_total": 1,
+ "all_pass": true,
+ "failed_checks": [],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 129,
+ "lines_removed": 0,
+ "seconds": 84,
+ "tokens": {
+  "input": 24,
+  "output": 6841,
+  "reasoning": 722,
+  "cache.read": 385063,
+  "cache.write": 49950
+ },
+ "tool_calls": 19,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 2
+  },
+  "harness": {
+   "build": 1,
+   "vet": 0,
+   "test": 3,
+   "generate": 0,
+   "check": 2
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ },
+ "token_scan": 0
+}

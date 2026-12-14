@@ -1,0 +1,45 @@
+{
+ "arm": "c",
+ "model": "ollama/qwen3-coder:30b-64k",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 2,
+ "hidden_total": 10,
+ "all_pass": false,
+ "failed_checks": [
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker",
+  "a_broken_store"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 53,
+ "lines_removed": 15,
+ "seconds": 75,
+ "tokens": {
+  "input": 36846,
+  "output": 2280
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 9,
+ "failed_answers": {
+  "refused": 3
+ },
+ "unassigned_share": 0.9878721058434399,
+ "variant": "",
+ "build_runs": null,
+ "repeated_helpers": 8,
+ "dropped_quotes": 5,
+ "driver_status": "stalled: two repairs left the same finding for checkout/arms/b/features/refund-payment#Validate"
+}

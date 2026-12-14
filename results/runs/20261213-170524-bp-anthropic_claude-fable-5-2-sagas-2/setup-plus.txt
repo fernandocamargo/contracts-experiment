@@ -1,0 +1,1 @@
+Way B+ workspace ready: AGENTS.md, .opencode/, and .opencode/bin/contractcheck installed.

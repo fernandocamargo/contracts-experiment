@@ -1,0 +1,53 @@
+{
+ "arm": "0",
+ "model": "openai/gpt-6.2-sol",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 10,
+ "hidden_total": 10,
+ "all_pass": true,
+ "failed_checks": [],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 274,
+ "lines_removed": 0,
+ "seconds": 170,
+ "tokens": {
+  "input": 39612,
+  "output": 6013,
+  "reasoning": 1038,
+  "cache.read": 298752,
+  "cache.write": 0
+ },
+ "tool_calls": 31,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 2,
+   "vet": 0,
+   "test": 3,
+   "generate": 0,
+   "check": 0
+  },
+  "harness": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 0
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ },
+ "token_scan": 0
+}

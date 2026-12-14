@@ -1,0 +1,88 @@
+{
+ "tests": [
+  {
+   "name": "identity and tenants",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "name": "validation",
+   "passed": true,
+   "ms": 0,
+   "rules": []
+  },
+  {
+   "name": "the operation",
+   "passed": true,
+   "ms": 0,
+   "rules": []
+  },
+  {
+   "name": "repeated requests",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    9
+   ]
+  },
+  {
+   "name": "the same key at the same moment",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    9
+   ]
+  },
+  {
+   "name": "the limit",
+   "passed": true,
+   "ms": 0,
+   "rules": []
+  },
+  {
+   "name": "a refusal",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    12
+   ]
+  },
+  {
+   "name": "retries",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    12,
+    13
+   ]
+  },
+  {
+   "name": "the circuit breaker",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    14
+   ]
+  },
+  {
+   "name": "a broken store",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    20
+   ]
+  }
+ ],
+ "diff": {
+  "files_changed": 1,
+  "lines_added": 63,
+  "lines_removed": 13,
+  "unauthorized_paths": []
+ }
+}

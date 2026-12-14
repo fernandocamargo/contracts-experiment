@@ -1,0 +1,8 @@
+{"ts_ms": 1797243082031, "event": "run_start", "way": "B+", "model": "openai/gpt-6.2-sol", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797243082301, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3599}
+{"ts_ms": 1797243147613, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 11, "total_turns": 11}
+{"ts_ms": 1797243147730, "event": "check_start", "round": 1}
+{"ts_ms": 1797243153433, "event": "check_finish", "round": 1, "exit": 0, "ms": 5707, "log": "check-round-1.log"}
+{"ts_ms": 1797243153547, "event": "check_start", "round": 2}
+{"ts_ms": 1797243157999, "event": "check_finish", "round": 2, "exit": 0, "ms": 4460, "log": "check-round-2.log"}
+{"ts_ms": 1797243158073, "event": "run_finish", "exit": 1, "total_turns": 11}

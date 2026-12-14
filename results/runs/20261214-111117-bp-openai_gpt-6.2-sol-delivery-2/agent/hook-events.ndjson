@@ -1,0 +1,1 @@
+{"ts_ms":1797243130134,"tool":"patch","files":["checkout/arms/b/features/credit-store-balance/contracts.go"],"steps":[{"name":"go generate ./features","ms":1614,"ok":true},{"name":"go build ./...","ms":675,"ok":true},{"name":"contractcheck","ms":738,"ok":true}],"ok":true,"rules":[],"lines":1}

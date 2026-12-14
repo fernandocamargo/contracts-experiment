@@ -1,0 +1,349 @@
+diff --git a/arms/a/features/send-replacement/send_replacement.go b/arms/a/features/send-replacement/send_replacement.go
+new file mode 100644
+index 0000000..c1504a3
+--- /dev/null
++++ b/arms/a/features/send-replacement/send_replacement.go
+@@ -0,0 +1,255 @@
++package sendreplacement
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/saga"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	replacementEvent = "replacements.send"
++)
++
++// SendReplacementRequest is the JSON request body for POST /replacements.
++type SendReplacementRequest struct {
++	SKU     string           `json:"sku"`
++	Quantity int              `json:"quantity"`
++	Address platform.Address `json:"address"`
++}
++
++// Replacement is the row stored in the "replacements" table and returned on 201.
++type Replacement struct {
++	ID       string `json:"id"`
++	SKU      string `json:"sku"`
++	Quantity int    `json:"quantity"`
++	Status   string `json:"status"`
++}
++
++// NewService wires POST /replacements into a platform.Service.
++func NewService(deps platform.Dependencies) platform.Service {
++	// Construct circuit breakers once at wiring time, never inside HandleFunc (Rule 14).
++	invBreaker := resilience.NewBreaker(deps.Clock, 3, 30*time.Second)
++	carBreaker := resilience.NewBreaker(deps.Clock, 3, 30*time.Second)
++	catBreaker := resilience.NewBreaker(deps.Clock, 3, 30*time.Second)
++	payBreaker := resilience.NewBreaker(deps.Clock, 3, 30*time.Second)
++
++	steps := []saga.Step{
++		// Independent roots (After: nil) run in parallel (Rule 25).
++		{
++			Name: "reserve",
++			Do: func(ctx context.Context, st *saga.State) error {
++				var input SendReplacementRequest
++				if err := st.Get("input", &input); err != nil {
++					return err
++				}
++				var res platform.Reservation
++				err := saga.Retry(ctx, deps.Clock, invBreaker, 3, func(callCtx context.Context) error {
++					var cErr error
++					res, cErr = deps.Inventory.Reserve(callCtx, st.SagaID(), input.SKU, input.Quantity)
++					return cErr
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("reservation", res)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var res platform.Reservation
++				if err := st.Get("reservation", &res); err != nil {
++					return nil
++				}
++				return deps.Inventory.Release(ctx, res.ID)
++			},
++		},
++		{
++			Name: "label",
++			Do: func(ctx context.Context, st *saga.State) error {
++				var input SendReplacementRequest
++				if err := st.Get("input", &input); err != nil {
++					return err
++				}
++				var lbl platform.Label
++				err := saga.Retry(ctx, deps.Clock, carBreaker, 3, func(callCtx context.Context) error {
++					var cErr error
++					lbl, cErr = deps.Carrier.Label(callCtx, st.SagaID(), input.Address)
++					return cErr
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("label", lbl)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var lbl platform.Label
++				if err := st.Get("label", &lbl); err != nil {
++					return nil
++				}
++				return deps.Carrier.Cancel(ctx, lbl.ID)
++			},
++		},
++		// Sequential steps to be executed in order.
++		{
++			Name:  "price",
++			After: []string{"reserve", "label"},
++			Do: func(ctx context.Context, st *saga.State) error {
++				var input SendReplacementRequest
++				if err := st.Get("input", &input); err != nil {
++					return err
++				}
++				var price platform.Money
++				err := saga.Retry(ctx, deps.Clock, catBreaker, 3, func(callCtx context.Context) error {
++					var cErr error
++					price, cErr = deps.Catalogue.Price(callCtx, input.SKU)
++					return cErr
++				})
++				if err != nil {
++					return err
++				}
++				total := platform.Money{
++					Amount:   price.Amount * int64(input.Quantity),
++					Currency: price.Currency,
++				}
++				return st.Set("total", total)
++			},
++		},
++		{
++			Name:  "capture",
++			After: []string{"price", "reserve", "label"},
++			Do: func(ctx context.Context, st *saga.State) error {
++				var input SendReplacementRequest
++				if err := st.Get("input", &input); err != nil {
++					return err
++				}
++				var total platform.Money
++				if err := st.Get("total", &total); err != nil {
++					return err
++				}
++				err := saga.Retry(ctx, deps.Clock, payBreaker, 3, func(callCtx context.Context) error {
++					var cErr error
++					_, cErr = deps.Provider.Capture(callCtx, st.SagaID(), total)
++					return cErr
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("captured", true)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var total platform.Money
++				if err := st.Get("total", &total); err != nil {
++					return nil
++				}
++				_, err := deps.Provider.Refund(ctx, st.SagaID(), total)
++				return err
++			},
++		},
++	}
++
++	runner, err := saga.NewRunner(deps, saga.Config{
++		Name:         "send_replacement",
++		Budget:       5 * time.Second,
++		ResultStatus: http.StatusCreated,
++		BuildResult: func(tx platform.Tx, st *saga.State) (int, any, error) {
++			var input SendReplacementRequest
++			if err := st.Get("input", &input); err != nil {
++				return 0, nil, err
++			}
++
++			replacement := Replacement{
++				ID:       st.SagaID(),
++				SKU:      input.SKU,
++				Quantity: input.Quantity,
++				Status:   "sent",
++			}
++			
++			if _, err := tx.Put("replacements", replacement.ID, replacement, platform.Any); err != nil {
++				return 0, nil, err
++			}
++			
++			payload, _ := json.Marshal(map[string]string{"id": replacement.ID})
++			tx.Publish("replacement.sent", platform.Message{
++				ID:      "sent-" + replacement.ID,
++				Body:    payload,
++				TraceID: st.TraceID(),
++			})
++			
++			return http.StatusCreated, replacement, nil
++		},
++	}, steps)
++	if err != nil {
++		panic(err)
++	}
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /replacements", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, replacementEvent)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, replacementEvent, "customer") {
++			return
++		}
++
++		var req SendReplacementRequest
++		raw, err := httpkit.ReadJSON(r, &req)
++		if err != nil {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, replacementEvent, caller.Tenant, status, nil)
++			return
++		}
++		if err := validateSendReplacementRequest(req); err != nil {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, replacementEvent, caller.Tenant, status, nil)
++			return
++		}
++
++		idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++		if idemKey == "" {
++			err := platform.FieldError{Field: "idempotency-key", Message: "required"}
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, replacementEvent, caller.Tenant, status, nil)
++			return
++		}
++		
++		bodyHash := idempotency.HashBody(raw)
++
++		status, body, _, err := runner.Execute(ctx, caller.Tenant, "", idemKey, bodyHash, map[string]any{
++			"input": req,
++		})
++		if err != nil {
++			code := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, replacementEvent, caller.Tenant, code, nil)
++			return
++		}
++
++		httpkit.WriteRawJSON(w, status, body)
++		httpkit.LogOutcome(ctx, deps.Logger, replacementEvent, caller.Tenant, status, map[string]any{"replacementId": ""})
++	})
++
++	return platform.Service{
++		HTTP:    mux,
++		Recover: runner.Recover,
++	}
++}
++
++func validateSendReplacementRequest(req SendReplacementRequest) error {
++	if strings.TrimSpace(req.SKU) == "" {
++		return platform.FieldError{Field: "sku", Message: "required"}
++	}
++	if req.Quantity <= 0 || req.Quantity > 9 {
++		return platform.FieldError{Field: "quantity", Message: "must be between 1 and 9"}
++	}
++	if strings.TrimSpace(req.Address.Line1) == "" || strings.TrimSpace(req.Address.Country) == "" {
++		return platform.FieldError{Field: "address", Message: "line1 and country are required"}
++	}
++	return nil
++}
+\ No newline at end of file
+diff --git a/arms/a/features/send-replacement/send_replacement_test.go b/arms/a/features/send-replacement/send_replacement_test.go
+new file mode 100644
+index 0000000..310a983
+--- /dev/null
++++ b/arms/a/features/send-replacement/send_replacement_test.go
+@@ -0,0 +1,80 @@
++package sendreplacement
++
++import (
++	"bytes"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func TestSendReplacementHappyPath(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	body := []byte(`{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","city":"Berlin","postalCode":"10115","country":"DE"}}`)
++	req := httptest.NewRequest(http.MethodPost, "/replacements", bytes.NewReader(body))
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("Idempotency-Key", "idem-1")
++	rec := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", rec.Code, rec.Body.String())
++	}
++
++	// Verify the queue message was published
++	outbox := world.Queue.On("replacement.sent")
++	if len(outbox) != 1 {
++		t.Fatalf("expected 1 outbox message, got %d", len(outbox))
++	}
++	if outbox[0].Tenant != "acme" {
++		t.Fatalf("outbox missing tenant: %+v", outbox[0])
++	}
++}
++
++func TestSendReplacementValidation(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	// Test missing idempotency key
++	body := []byte(`{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","city":"Berlin","postalCode":"10115","country":"DE"}}`)
++	req := httptest.NewRequest(http.MethodPost, "/replacements", bytes.NewReader(body))
++	req.Header.Set("Authorization", "Bearer token-ana")
++	rec := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++
++	if rec.Code != http.StatusBadRequest {
++		t.Fatalf("expected 400 for missing idempotency key, got %d", rec.Code)
++	}
++}
++
++func TestSendReplacementAuth(t *testing.T) {
++	world := memory.NewWorld() 
++	svc := NewService(world.Dependencies())
++
++	body := []byte(`{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","city":"Berlin","postalCode":"10115","country":"DE"}}`)
++	
++	// Test unauthorized role
++	req := httptest.NewRequest(http.MethodPost, "/replacements", bytes.NewReader(body))
++	req.Header.Set("Authorization", "Bearer token-support")
++	req.Header.Set("Idempotency-Key", "idem-1")
++	rec := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++
++	if rec.Code != http.StatusForbidden {
++		t.Fatalf("expected 403 for unauthorized role, got %d", rec.Code)
++	}
++	
++	// Test authorized role
++	req = httptest.NewRequest(http.MethodPost, "/replacements", bytes.NewReader(body))
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("Idempotency-Key", "idem-1")
++	rec = httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201 for authorized request, got %d", rec.Code)
++	}
++}
+\ No newline at end of file

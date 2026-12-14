@@ -1,0 +1,65 @@
+timestamp=2026-12-13T21:35:17.904Z level=INFO run=ccc604d9 message="cli starting" version=2.4.0 channel=latest local=false args="[\"serve\",\"--stdio\",\"--port\",\"0\"]" role=cli
+timestamp=2026-12-13T21:35:18.038Z level=INFO run=ccc604d9 message="database schema bootstrap started" migrations=64 role=server
+timestamp=2026-12-13T21:35:18.049Z level=INFO run=ccc604d9 message="database schema bootstrap completed" migrations=64 durationMs=11 role=server
+timestamp=2026-12-13T21:35:18.148Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode type=directory ignores=6 http.span=57 role=server
+timestamp=2026-12-13T21:35:18.152Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode type=directory ignores=6 http.span=61 role=server
+timestamp=2026-12-13T21:35:18.153Z level=INFO run=ccc604d9 message="watcher subscribe" path=/etc type=entries ignores=0 http.span=62 role=server
+timestamp=2026-12-13T21:35:18.154Z level=INFO run=ccc604d9 message="watcher started" path=/etc type=entries backend=node ignores=0 http.span=63 role=server
+timestamp=2026-12-13T21:35:18.154Z level=INFO run=ccc604d9 message="watcher subscribe" path=/ type=entries ignores=0 http.span=63 role=server
+timestamp=2026-12-13T21:35:18.154Z level=INFO run=ccc604d9 message="watcher started" path=/ type=entries backend=node ignores=0 http.span=63 role=server
+timestamp=2026-12-13T21:35:18.154Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv type=entries ignores=0 http.span=63 role=server
+timestamp=2026-12-13T21:35:18.155Z level=INFO run=ccc604d9 message="watcher started" path=/srv type=entries backend=node ignores=0 http.span=64 role=server
+timestamp=2026-12-13T21:35:18.155Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells type=entries ignores=0 http.span=64 role=server
+timestamp=2026-12-13T21:35:18.155Z level=ERROR run=ccc604d9 message="failed to watch directory" path=/srv/cells error="Error: EACCES: permission denied, watch '/srv/cells'" http.span=64 role=server
+timestamp=2026-12-13T21:35:18.156Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2 type=entries ignores=0 http.span=65 role=server
+timestamp=2026-12-13T21:35:18.156Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2 type=entries backend=node ignores=0 http.span=65 role=server
+timestamp=2026-12-13T21:35:18.156Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work type=entries ignores=0 http.span=65 role=server
+timestamp=2026-12-13T21:35:18.156Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work type=entries backend=node ignores=0 http.span=65 role=server
+timestamp=2026-12-13T21:35:18.156Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home type=entries ignores=0 http.span=65 role=server
+timestamp=2026-12-13T21:35:18.157Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home type=entries backend=node ignores=0 http.span=66 role=server
+timestamp=2026-12-13T21:35:18.164Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode type=directory backend=inotify ignores=6 http.span=73 role=server
+timestamp=2026-12-13T21:35:18.164Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode type=directory backend=inotify ignores=6 http.span=73 role=server
+timestamp=2026-12-13T21:35:18.187Z level=INFO run=ccc604d9 message="location services booted" directory=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work workspaceID=undefined durationMs=95 http.span=96 role=server
+timestamp=2026-12-13T21:35:18.204Z level=INFO run=ccc604d9 msg="loading plugin" id=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/plugins/check-after-edit.ts entrypoint=file:///srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/plugins/check-after-edit.ts http.span=113 role=server
+timestamp=2026-12-13T21:35:18.208Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/plugins/check-after-edit.ts type=file ignores=0 http.span=117 role=server
+timestamp=2026-12-13T21:35:18.208Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/plugins/check-after-edit.ts type=file backend=node ignores=0 http.span=117 role=server
+timestamp=2026-12-13T21:35:19.593Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/AGENTS.md type=file ignores=0
+timestamp=2026-12-13T21:35:19.594Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/AGENTS.md type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T21:35:19.594Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/AGENTS.md type=file ignores=0
+timestamp=2026-12-13T21:35:19.594Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/AGENTS.md type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T21:35:19.598Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells type=entries ignores=0 http.span=1507 role=server
+timestamp=2026-12-13T21:35:19.598Z level=ERROR run=ccc604d9 message="failed to watch directory" path=/srv/cells error="Error: EACCES: permission denied, watch '/srv/cells'" http.span=1507 role=server
+timestamp=2026-12-13T21:35:19.599Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/AGENTS.md type=file ignores=0
+timestamp=2026-12-13T21:35:19.615Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/skill type=file ignores=0
+timestamp=2026-12-13T21:35:19.615Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/skill type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T21:35:19.616Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/skills type=file ignores=0
+timestamp=2026-12-13T21:35:19.617Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/skills type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T21:35:19.617Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/skill type=file ignores=0
+timestamp=2026-12-13T21:35:19.618Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/skill type=file backend=node ignores=0 role=server
+timestamp=2026-12-13T21:35:19.618Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/skills type=directory ignores=8
+timestamp=2026-12-13T21:35:19.621Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/skills type=directory backend=inotify ignores=8 role=server
+timestamp=2026-12-13T21:35:19.646Z level=INFO run=ccc604d9 message=event event.id=evt_27154e85e0015p7Mklhh3biBhf event.created=1797197719646 event.type=provider.updated event.location.directory=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work event.location.workspaceID=undefined event.data={} http.span=1555 role=server
+timestamp=2026-12-13T21:35:19.650Z level=INFO run=ccc604d9 message=event event.id=evt_27154e862001UgRKkQtDugTt42 event.created=1797197719650 event.type=model.updated event.location.directory=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work event.location.workspaceID=undefined event.data={} http.span=1559 role=server
+timestamp=2026-12-13T21:35:19.732Z level=INFO run=ccc604d9 message=event event.id=evt_27154e8b40020O4GPoS8ZGGisc event.created=1797197719732 event.type=agent.updated event.location.directory=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work event.location.workspaceID=undefined event.data={} http.span=1641 role=server
+timestamp=2026-12-13T21:35:19.733Z level=INFO run=ccc604d9 message=event event.id=evt_27154e8b50013Gv1M1sl6hKY0H event.created=1797197719733 event.type=command.updated event.location.directory=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work event.location.workspaceID=undefined event.data={} http.span=1642 role=server
+timestamp=2026-12-13T21:35:19.762Z level=INFO run=ccc604d9 message="watcher subscribe" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.git/HEAD type=file ignores=0 http.span=1671 role=server
+timestamp=2026-12-13T21:35:19.762Z level=INFO run=ccc604d9 message="watcher started" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.git/HEAD type=file backend=node ignores=0 http.span=1671 role=server
+timestamp=2026-12-13T21:35:39.823Z level=INFO run=ccc604d9 message="downloading ripgrep" url=https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz role=server
+timestamp=2026-12-13T22:04:50.624Z level=INFO run=ccc604d9 message="Sent HTTP response" http.span=1772069 role=server http.method=GET http.url=/api/event http.status=200
+timestamp=2026-12-13T22:04:50.642Z level=INFO run=ccc604d9 message="shutdown started" signal=SIGTERM role=cli
+timestamp=2026-12-13T22:04:50.643Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.git/HEAD type=file http.span=1772552 role=server
+timestamp=2026-12-13T22:04:50.689Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/plugins/check-after-edit.ts type=file http.span=1772598 role=server
+timestamp=2026-12-13T22:04:50.692Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/skill type=file role=server
+timestamp=2026-12-13T22:04:50.693Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/skills type=file role=server
+timestamp=2026-12-13T22:04:50.693Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/skill type=file role=server
+timestamp=2026-12-13T22:04:50.693Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode/skills type=directory role=server
+timestamp=2026-12-13T22:04:50.696Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode/AGENTS.md type=file role=server
+timestamp=2026-12-13T22:04:50.697Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/AGENTS.md type=file role=server
+timestamp=2026-12-13T22:04:50.710Z level=INFO run=ccc604d9 message="watcher stopped" path=/etc type=entries http.span=1772619 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/ type=entries http.span=1772620 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv type=entries http.span=1772620 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2 type=entries http.span=1772620 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work type=entries http.span=1772620 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home type=entries http.span=1772620 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/home/.config/opencode type=directory http.span=1772620 role=server
+timestamp=2026-12-13T22:04:50.711Z level=INFO run=ccc604d9 message="watcher stopped" path=/srv/cells/20261213-213515-bp-vllm_qwen3-14b-sagas-2/work/.opencode type=directory http.span=1772620 role=server

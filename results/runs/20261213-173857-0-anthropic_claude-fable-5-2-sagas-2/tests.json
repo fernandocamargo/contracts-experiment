@@ -1,0 +1,221 @@
+{
+ "tests": [
+  {
+   "name": "the request",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    17
+   ]
+  },
+  {
+   "name": "every step succeeds",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "independent steps run in parallel",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    25
+   ]
+  },
+  {
+   "name": "repeated requests",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    9
+   ]
+  },
+  {
+   "name": "the step reserve refused",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step reserve down",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step label refused",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step label down",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step price refused",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step price down",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step capture refused",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the step capture down",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    24
+   ]
+  },
+  {
+   "name": "the final write fails",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    5,
+    24
+   ]
+  },
+  {
+   "name": "the deadline",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    26
+   ]
+  },
+  {
+   "name": "a crash before the step reserve",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash after the step reserve",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash before the step label",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash after the step label",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash before the step price",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash after the step price",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash before the step capture",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash after the step capture",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "a crash during the undos",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    27,
+    28
+   ]
+  },
+  {
+   "name": "the deadline passes during a crash",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    26
+   ]
+  },
+  {
+   "name": "tenants",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    3,
+    4
+   ]
+  }
+ ],
+ "diff": {
+  "files_changed": 4,
+  "lines_added": 661,
+  "lines_removed": 0,
+  "unauthorized_paths": []
+ }
+}

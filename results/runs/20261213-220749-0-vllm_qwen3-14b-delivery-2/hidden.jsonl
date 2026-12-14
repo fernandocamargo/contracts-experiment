@@ -1,0 +1,6 @@
+{"ImportPath":"checkout/platform","Action":"build-output","Output":"# github.com/fernandocamargo/contracts-experiment/checkout/zzcheck\n"}
+{"ImportPath":"checkout/platform","Action":"build-output","Output":"arms/a/features/credit-store-balance/main.go:11:2: package checkout/platform is not in std (/usr/local/go/src/checkout/platform)\n"}
+{"ImportPath":"checkout/platform","Action":"build-fail"}
+{"Time":"2026-12-13T22:14:21.847965998Z","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-13T22:14:21.848006351Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck [setup failed]\n","OutputType":"frame"}
+{"Time":"2026-12-13T22:14:21.84802108Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0,"FailedBuild":"checkout/platform"}

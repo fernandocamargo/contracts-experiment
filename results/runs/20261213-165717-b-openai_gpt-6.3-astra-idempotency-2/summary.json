@@ -1,0 +1,62 @@
+{
+ "arm": "b",
+ "model": "openai/gpt-6.3-astra",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 10,
+ "hidden_total": 10,
+ "all_pass": true,
+ "failed_checks": [],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 61,
+ "lines_removed": 10,
+ "seconds": 51,
+ "tokens": {
+  "input": 21161,
+  "output": 1248,
+  "reasoning": 15,
+  "cache.read": 138368,
+  "cache.write": 0
+ },
+ "tool_calls": 13,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 1,
+   "vet": 0,
+   "test": 1,
+   "generate": 1,
+   "check": 0
+  },
+  "harness": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 0
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ },
+ "training_gap": {
+  "counts": [
+   0
+  ],
+  "slope": null,
+  "first": 0,
+  "last": 0,
+  "truncated": false
+ },
+ "token_scan": 0
+}

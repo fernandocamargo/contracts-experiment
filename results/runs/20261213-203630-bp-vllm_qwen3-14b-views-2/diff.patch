@@ -1,0 +1,103 @@
+diff --git a/checkout/arms/b/features/shipment-history-read/contracts.go b/checkout/arms/b/features/shipment-history-read/contracts.go
+index 6ac84d5..ea31fb4 100644
+--- a/checkout/arms/b/features/shipment-history-read/contracts.go
++++ b/checkout/arms/b/features/shipment-history-read/contracts.go
+@@ -4,32 +4,54 @@ package shipmenthistoryread
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+ // Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++type Input struct {
++	Id string `json:"-" path:"id"`
++}
+ 
+ // Output is the answer.
+-type Output struct{}
++type Output struct {
++	Entries []string
++}
+ 
+ // Resource is the stored view shipment-histories the request acts on.
+-type Resource struct{}
++type Resource struct {
++	ShipmentId string
++	Customer   string
++	Entries    []string
++}
+ 
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
++	if input.Id == "" {
++		return platform.FieldError{Field: "id", Message: "must not be empty"}
++	}
+ 	return nil
+ }
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
++	if caller.Has("support") {
++		return nil
++	}
++
++	if resource.Customer != caller.UserID {
++		return factory.Forbidden("only the shipment's customer or support may read it")
++	}
++
+ 	return nil
+ }
+ 
+ // Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	if resource.ShipmentId == "" {
++		return Output{}, factory.NotFound("shipment not found")
++	}
++
++	return Output{Entries: resource.Entries}, nil
+ }
+diff --git a/checkout/arms/b/features/shipment-history/contracts.go b/checkout/arms/b/features/shipment-history/contracts.go
+index 676a28f..f63faa6 100644
+--- a/checkout/arms/b/features/shipment-history/contracts.go
++++ b/checkout/arms/b/features/shipment-history/contracts.go
+@@ -5,17 +5,31 @@ package shipmenthistory
+ import ()
+ 
+ // Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	ShipmentId string
++	Customer   string
++	Sequence   int64
++	Location   string
++}
+ 
+ // View is the read model of one key.
+-type View struct{}
++type View struct {
++	ShipmentId string
++	Customer   string
++	Entries    []string
++}
+ 
+ // Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
+ func Order(event Event) (string, int64) {
+-	return "", 0
++	return event.ShipmentId, event.Sequence
+ }
+ 
+ // Project returns the view after one event. The build applies each event once, in order of its sequence.
+ func Project(view View, event Event) (View, error) {
++	if view.ShipmentId != event.ShipmentId {
++		return view, nil
++	}
++
++	view.Entries = append(view.Entries, event.Location)
+ 	return view, nil
+ }

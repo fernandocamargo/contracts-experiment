@@ -1,0 +1,14 @@
+{"Time":"2026-12-13T11:02:07.391476124Z","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-13T11:02:07.405531022Z","Action":"run","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden"}
+{"Time":"2026-12-13T11:02:07.405725304Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden","Output":"=== RUN   TestHidden\n","OutputType":"frame"}
+{"Time":"2026-12-13T11:02:07.413461517Z","Action":"run","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once"}
+{"Time":"2026-12-13T11:02:07.413535089Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Output":"=== RUN   TestHidden/rows_past_their_time_change_once\n","OutputType":"frame"}
+{"Time":"2026-12-13T11:02:07.414850563Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Output":"    growth.go:221: an event has no trace id\n","OutputType":"error"}
+{"Time":"2026-12-13T11:02:07.414923544Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Output":"    growth.go:221: an event has no trace id\n","OutputType":"error"}
+{"Time":"2026-12-13T11:02:07.415503245Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Output":"--- FAIL: TestHidden/rows_past_their_time_change_once (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-13T11:02:07.415581444Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Elapsed":0}
+{"Time":"2026-12-13T11:02:07.415639511Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden","Output":"--- FAIL: TestHidden (0.01s)\n","OutputType":"frame"}
+{"Time":"2026-12-13T11:02:07.415662773Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden","Elapsed":0.01}
+{"Time":"2026-12-13T11:02:07.41569054Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-13T11:02:07.417165425Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck\t0.025s\n","OutputType":"frame"}
+{"Time":"2026-12-13T11:02:07.417275791Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0.026}

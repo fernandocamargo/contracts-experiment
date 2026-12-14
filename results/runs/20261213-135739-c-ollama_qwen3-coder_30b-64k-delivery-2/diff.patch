@@ -1,0 +1,90 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..26a2c14 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,23 +1,78 @@
+-// Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Event is the body of one message.
+-type Event struct{}
++type balance struct {
++	Customer string `json:"customer"`
++	Balance  int    `json:"balance"`
++}
++
++type Event struct {
++	EventID  string "json:\"eventId\""
++	Customer string "json:\"customer\""
++	Amount   int    "json:\"amount\""
++}
+ 
++// Identify returns the id that recognises a message delivered again, so each message is handled once.
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++	return event.EventID
+ }
+ 
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++	var stored balance
++	if _, err := env.Tx.Get("balances", event.Customer, &stored); err != nil {
++		return err
++	}
++	stored.Balance += event.Amount
++	_, err := env.Tx.Put("balances", event.Customer, stored, platform.Any)
++	return err
++}
++
++func contains(s, substr string) bool {
++	return len(s) >= len(substr) && (s == substr || len(substr) > 0 && (s[:len(substr)] == substr || s[len(s)-len(substr):] == substr || indexOf(s, substr) != -1))
++}
++
++func indexOf(s, substr string) int {
++	for i := 0; i <= len(s)-len(substr); i++ {
++		if s[i:i+len(substr)] == substr {
++			return i
++		}
++	}
++	return -1
++}
++
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.
++func Poison(err error) bool {
++
++	switch err.(type) {
++	case platform.FieldError:
++		return true
++	default:
++
++		errStr := err.Error()
++		if contains(errStr, "Forbidden") ||
++			contains(errStr, "NotFound") ||
++			contains(errStr, "Conflict") ||
++			contains(errStr, "Unprocessable") {
++			return true
++		}
++		return false
++	}
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	switch err.(type) {
++	case platform.ErrUnavailable, platform.ErrTimeout:
++		return true
++	default:
++		return false
++	}
+ }

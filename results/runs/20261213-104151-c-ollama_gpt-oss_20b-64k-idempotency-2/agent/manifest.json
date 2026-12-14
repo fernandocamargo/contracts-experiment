@@ -1,0 +1,91 @@
+[
+  {
+    "folder": "checkout/arms/b/features/refund-payment",
+    "kind": "http",
+    "feature": {
+      "calls": {
+        "provider": {
+          "attempts": 4,
+          "base": "50ms",
+          "cooldown": "60s",
+          "failures": 6,
+          "max": "1000ms",
+          "timeout": "2000ms"
+        }
+      },
+      "idempotent": true,
+      "resource": {
+        "param": "id",
+        "table": "payments"
+      },
+      "roles": [
+        "support"
+      ],
+      "route": "POST /payments/{id}/refund",
+      "status": 201
+    },
+    "types": [
+      {
+        "name": "Input",
+        "comment": "Input is the request: its JSON body, and its path and query parameters (tags path:\"name\" and query:\"name\")."
+      },
+      {
+        "name": "Output",
+        "comment": "Output is the answer."
+      },
+      {
+        "name": "Resource",
+        "comment": "Resource is the stored row of payments the request acts on."
+      }
+    ],
+    "slots": [
+      {
+        "name": "Validate",
+        "signature": "func Validate(input Input) error",
+        "comment": "Validate returns a platform.FieldError for the first wrong argument. The build answers 400.",
+        "optional": false
+      },
+      {
+        "name": "Authorize",
+        "signature": "func Authorize(caller platform.Identity, resource Resource, input Input) error",
+        "comment": "Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.",
+        "optional": false
+      },
+      {
+        "name": "Same",
+        "signature": "func Same(input Input) any",
+        "comment": "Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.",
+        "optional": false
+      },
+      {
+        "name": "Steps",
+        "signature": "func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error)",
+        "comment": "Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.",
+        "optional": false
+      },
+      {
+        "name": "Transient",
+        "signature": "func Transient(err error) bool",
+        "comment": "Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.",
+        "optional": true
+      }
+    ],
+    "groups": [
+      [
+        "Validate"
+      ],
+      [
+        "Same"
+      ],
+      [
+        "Authorize"
+      ],
+      [
+        "Steps"
+      ],
+      [
+        "Transient"
+      ]
+    ]
+  }
+]

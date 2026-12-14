@@ -1,0 +1,123 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..b14c5ce 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,23 +1,111 @@
+-// Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ )
+ 
+ // Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	EventID  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int    `json:"amount"`
++}
+ 
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++	return event.EventID
+ }
+ 
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++	// Get the current balance for the customer
++	var balance struct {
++		Customer string `json:"customer"`
++		Balance  int    `json:"balance"`
++	}
++	
++	
++	
++	_, err := env.Tx.Get("balances", event.Customer, &balance)
++	if err != nil {
++	if err != nil {
++		if err == factory.NotFound("{\"customer\": \"" + event.Customer + "\"}") {
++			// Customer does not exist, create a new entry with the event's amount
++			balance = struct {
++				Customer string `json:"customer"`
++				Balance  int    `json:"balance"`
++			}{
++				Customer: event.Customer,
++				Balance:  event.Amount,
++			}
++			if _, err := env.Tx.Put("balances", event.Customer, balance, factory.Absent()); err != nil {
++				return err
++			}
++			return nil
++		}
++			balance = struct {
++		Customer string `json:"customer"`
++		Balance  int    `json:"balance"`
++	}{
++		Customer: event.Customer,
++		Balance:  event.Amount,
++	}
++	if _, err := env.Tx.Put("balances", event.Customer, balance, factory.Absent()); err != nil {
++		return err
++	}
++	return nil
++			balance = struct {
++		Customer string `json:"customer"`
++		Balance  int    `json:"balance"`
++	}{
++		Customer: event.Customer,
++		Balance:  event.Amount,
++	}
++	if _, err := env.Tx.Put("balances", event.Customer, balance, factory.Absent()); err != nil {
++		return err
++	}
++	return nil
++			balance = struct {
++				Customer string `json:"customer"`
++				Balance  int    `json:"balance"`
++			}{
++				Customer: event.Customer,
++				Balance:  event.Amount,
++			}
++			balance = struct {
++			Customer string `json:"customer"`
++			Balance  int    `json:"balance"`
++		}{
++			Customer: event.Customer,
++			Balance:  event.Amount,
++		}
++			if _, err := env.Tx.Put("balances", event.Customer, balance, factory.Absent()); err != nil {
++				return err
++			}
++			return nil
++		}
++		return err
++	}
++
++	// Add the event's amount to the balance
++	balance.Balance += event.Amount
++
++	// Update the balance in the transaction
++	if _, err := env.Tx.Put("balances", event.Customer, balance, factory.Any()); err != nil {
++		return err
++	}
++
++	return nil
+ }
++
++// Poison returns true if the error should be considered fatal and moved to the dead letter queue.
++func Poison(err error) bool {
++	return false
++}
++
++// Transient returns true if the error is transient and should be retried.
++func Transient(err error) bool {
++	return false
++}
+\ No newline at end of file

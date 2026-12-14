@@ -1,0 +1,8 @@
+{"ts_ms": 1797161255425, "event": "run_start", "way": "B+", "model": "ollama/gpt-oss:20b-64k", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797161255479, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3600}
+{"ts_ms": 1797161306298, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 18, "total_turns": 18}
+{"ts_ms": 1797161306342, "event": "check_start", "round": 1}
+{"ts_ms": 1797161309446, "event": "check_finish", "round": 1, "exit": 0, "ms": 3106, "log": "check-round-1.log"}
+{"ts_ms": 1797161309490, "event": "check_start", "round": 2}
+{"ts_ms": 1797161312706, "event": "check_finish", "round": 2, "exit": 0, "ms": 3215, "log": "check-round-2.log"}
+{"ts_ms": 1797161312733, "event": "run_finish", "exit": 0, "total_turns": 18}

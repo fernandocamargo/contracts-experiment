@@ -1,0 +1,12 @@
+{"ts_ms": 1797193089062, "event": "run_start", "way": "B+", "model": "vllm/qwen3-14b", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797193089119, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3600}
+{"ts_ms": 1797193528906, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 81, "total_turns": 81}
+{"ts_ms": 1797193528952, "event": "check_start", "round": 1}
+{"ts_ms": 1797193529688, "event": "check_finish", "round": 1, "exit": 1, "ms": 736, "log": "check-round-1.log"}
+{"ts_ms": 1797193529768, "event": "phase_start", "phase": "phase2-repair-1", "steps": 169, "remaining_sec": 3160}
+{"ts_ms": 1797194130659, "event": "phase_finish", "phase": "phase2-repair-1", "exit": 0, "turns": 75, "total_turns": 156}
+{"ts_ms": 1797194130700, "event": "check_start", "round": 2}
+{"ts_ms": 1797194158470, "event": "check_finish", "round": 2, "exit": 0, "ms": 27772, "log": "check-round-2.log"}
+{"ts_ms": 1797194158516, "event": "check_start", "round": 3}
+{"ts_ms": 1797194161312, "event": "check_finish", "round": 3, "exit": 0, "ms": 2797, "log": "check-round-3.log"}
+{"ts_ms": 1797194161341, "event": "run_finish", "exit": 0, "total_turns": 156}

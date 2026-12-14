@@ -1,0 +1,30 @@
+{
+  "variant": "",
+  "status": "stalled: two repairs left the same finding for checkout/arms/b/features/credit-store-balance#Transient",
+  "calls": 9,
+  "failed_answers": {},
+  "unassigned_share": 1,
+  "edit_errors": 0,
+  "repeated_helpers": 3,
+  "dropped_quotes": 8,
+  "findings": [
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/credit-store-balance",
+      "file": "checkout/arms/b/features/credit-store-balance/contracts.go",
+      "line": 73,
+      "code": null,
+      "message": "platform.ErrUnavailable (variable of interface type error) is not a type",
+      "owner": "checkout/arms/b/features/credit-store-balance#Transient"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/credit-store-balance",
+      "file": "checkout/arms/b/features/credit-store-balance/contracts.go",
+      "line": 73,
+      "code": null,
+      "message": "platform.ErrTimeout (variable of interface type error) is not a type",
+      "owner": "checkout/arms/b/features/credit-store-balance#Transient"
+    }
+  ]
+}

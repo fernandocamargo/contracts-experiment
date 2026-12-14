@@ -1,0 +1,53 @@
+{
+ "arm": "a",
+ "model": "anthropic/claude-fable-5-2",
+ "task": "sagas-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 25,
+ "hidden_total": 25,
+ "all_pass": true,
+ "failed_checks": [],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 404,
+ "lines_removed": 0,
+ "seconds": 698,
+ "tokens": {
+  "input": 28,
+  "output": 23418,
+  "reasoning": 46265,
+  "cache.read": 1332216,
+  "cache.write": 172072
+ },
+ "tool_calls": 30,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 0,
+   "vet": 0,
+   "test": 1,
+   "generate": 0,
+   "check": 2
+  },
+  "harness": {
+   "build": 3,
+   "vet": 0,
+   "test": 4,
+   "generate": 0,
+   "check": 2
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ },
+ "token_scan": 0
+}

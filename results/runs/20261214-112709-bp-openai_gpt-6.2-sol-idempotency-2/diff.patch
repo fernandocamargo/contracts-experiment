@@ -1,0 +1,143 @@
+diff --git a/checkout/arms/b/features/refund-payment/REQUEST.md b/checkout/arms/b/features/refund-payment/REQUEST.md
+new file mode 100644
+index 0000000..dea83de
+--- /dev/null
++++ b/checkout/arms/b/features/refund-payment/REQUEST.md
+@@ -0,0 +1,29 @@
++# Request for a contract
++
++## The need
++
++- “The same Idempotency-Key with the same body returns the first answer, with its status, and calls the provider once.” This includes a first answer that is a provider refusal.
++- “Every failed attempt counts toward the breaker, so it can open before the last attempt.” Retry eligibility is a separate rule: “Retry only `platform.ErrUnavailable` and `platform.ErrTimeout`.”
++- The task requires all team rules, including “An update to an existing resource checks its version (`If-Match`). A stale version gets 412, and no update is lost.”
++
++## Why no contract fits
++
++`Same` defines the fingerprint, but `Once` rolls back and discards the answer when `Steps` returns an error. Returning success instead would prevent the ordinary error mapping and rollback. `Transient` controls both retries and breaker accounting; making refusals count there would also retry them. The configured `Steps` contract receives neither the request's `If-Match` nor the loaded version. `Apply` supports version checks, but choosing it requires a team-owned configuration change.
++
++## The decision the contract asks for
++
++The feature decides which failed outcomes are final and replayable, and which dependency outcomes count toward the breaker independently of retries. Its versioned resource update can use the existing `Apply` decision.
++
++## The proposed signature
++
++```go
++func ReplayFailure(err error) bool
++func CountsTowardBreaker(err error) bool
++```
++
++## What the build must guarantee around it
++
++- Roll back unsuccessful work and its outbox entries. For a replayable failure, retain only the tenant-scoped fingerprint, safe response body and status; keep concurrent requests for that key from reentering the operation while the failure is recorded. Do not mask a store failure as a successful refund.
++- Count failed provider attempts separately from retry eligibility. Stop without another backoff when the breaker opens, and allow only one trial after cooldown.
++- With idempotent `Apply`, replay completed requests without rechecking the now-changed resource version. For new requests, check `If-Match` before contacting the provider and prevent concurrent changes from invalidating the checked version during the refund.
++- If “nothing changes” includes the external refund itself, the store transaction cannot provide that guarantee: `Provider.Refund` has neither a transactional form nor an undo. The platform needs a reversible or transactional provider operation for a store failure after the provider accepts the refund.
+diff --git a/checkout/arms/b/features/refund-payment/contracts.go b/checkout/arms/b/features/refund-payment/contracts.go
+index c55c0fa..76ece8f 100644
+--- a/checkout/arms/b/features/refund-payment/contracts.go
++++ b/checkout/arms/b/features/refund-payment/contracts.go
+@@ -1,40 +1,90 @@
+ // Package refundpayment holds the decisions of the feature refund-payment. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package refundpayment
+ 
+ import (
+ 	"context"
+-	"errors"
++	"regexp"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++// Input names the payment and the amount to refund.
++type Input struct {
++	PaymentID string `json:"-" path:"id"`
++	Amount    int64  `json:"amount"`
++	Currency  string `json:"currency"`
++}
+ 
+ // Output is the answer.
+-type Output struct{}
++type Output struct {
++	PaymentID string `json:"paymentId"`
++	Receipt   string `json:"receipt"`
++	Status    string `json:"status"`
++}
++
++// Resource is the stored payment, including any details recorded at capture.
++type Resource struct {
++	ID       string         `json:"id"`
++	Owner    string         `json:"owner"`
++	Amount   platform.Money `json:"amount"`
++	Status   string         `json:"status"`
++	Receipt  string         `json:"receipt,omitempty"`
++	Captured int64          `json:"captured,omitempty"`
++}
+ 
+-// Resource is the stored row of payments the request acts on.
+-type Resource struct{}
++var currency = regexp.MustCompile(`^[A-Z]{3}$`)
+ 
+-// Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
++// Validate requires a positive amount and a three-letter currency.
+ func Validate(input Input) error {
++	if input.Amount <= 0 {
++		return platform.FieldError{Field: "amount", Message: "must be more than 0"}
++	}
++	if !currency.MatchString(input.Currency) {
++		return platform.FieldError{Field: "currency", Message: "must be three capital letters"}
++	}
+ 	return nil
+ }
+ 
+-// Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
++// Authorize imposes no restrictions beyond the configured role and tenant checks.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
+ 	return nil
+ }
+ 
+-// Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.
++// Same includes the payment ID because the input's JSON encoding omits it.
+ func Same(input Input) any {
+-	return input
++	return struct {
++		PaymentID string
++		Amount    int64
++		Currency  string
++	}{input.PaymentID, input.Amount, input.Currency}
+ }
+ 
+-// Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
++// Steps refunds a captured payment and records the status and event together.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	if resource.Status != "captured" {
++		return Output{}, factory.Conflict("the payment is not captured")
++	}
++	if input.Currency != resource.Amount.Currency {
++		return Output{}, factory.Unprocessable("the refund currency must match the payment currency")
++	}
++	if input.Amount > resource.Amount.Amount {
++		return Output{}, factory.Unprocessable("the refund amount exceeds the payment amount")
++	}
++	receipt, err := env.Provider.Refund(ctx, resource.ID, platform.Money{Amount: input.Amount, Currency: input.Currency})
++	if err != nil {
++		return Output{}, err
++	}
++	resource.Status = "refunded"
++	if _, err := env.Tx.Put("payments", resource.ID, resource, platform.Any); err != nil {
++		return Output{}, err
++	}
++	event := struct {
++		PaymentID string `json:"paymentId"`
++		Amount    int64  `json:"amount"`
++	}{resource.ID, input.Amount}
++	if err := env.Publish("payment.refunded", event); err != nil {
++		return Output{}, err
++	}
++	return Output{PaymentID: resource.ID, Receipt: receipt.ID, Status: resource.Status}, nil
+ }

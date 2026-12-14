@@ -1,0 +1,68 @@
+{
+  "variant": "C-repaired",
+  "status": "stalled: two repairs left the same findings for checkout/arms/b/features/shipment-history-read#Authorize",
+  "calls": 19,
+  "failed_answers": {
+    "go_parse": 12
+  },
+  "unassigned_share": 0.9838862559241706,
+  "edit_errors": 0,
+  "repeated_helpers": 4,
+  "dropped_quotes": 7,
+  "findings": [
+    {
+      "check": "contractcheck",
+      "folder": "checkout/arms/b/features/shipment-history-read",
+      "file": "checkout/arms/b/features/shipment-history-read/contracts.go",
+      "line": 22,
+      "code": "B07",
+      "message": "a contract is still a stub ('not decided yet') | FIX: write its decision (REFERENCE.md).",
+      "owner": "checkout/arms/b/features/shipment-history-read#Steps"
+    },
+    {
+      "check": "contractcheck",
+      "folder": "checkout/arms/b/features/shipment-history",
+      "file": "checkout/arms/b/features/shipment-history/contracts.go",
+      "line": 4,
+      "code": "B07",
+      "message": "a contract is still a stub ('not decided yet') | FIX: write its decision (REFERENCE.md).",
+      "owner": "checkout/arms/b/features/shipment-history#Order"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/shipment-history",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Order: contracts.go:4:2: expected declaration, found 'return'",
+      "owner": "checkout/arms/b/features/shipment-history#Order"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/shipment-history-read",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Authorize: contracts.go:4:2: expected declaration, found 'if'",
+      "owner": "checkout/arms/b/features/shipment-history-read#Authorize"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/shipment-history-read",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Steps: contracts.go:5:2: expected declaration, found 'if'",
+      "owner": "checkout/arms/b/features/shipment-history-read#Steps"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/shipment-history-read",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Validate: contracts.go:4:2: expected declaration, found 'return'",
+      "owner": "checkout/arms/b/features/shipment-history-read#Validate"
+    }
+  ]
+}

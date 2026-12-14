@@ -1,0 +1,1 @@
+ALL CHECKS PASSED (go build, go vet, rulecheck, feature tests, go test -race)

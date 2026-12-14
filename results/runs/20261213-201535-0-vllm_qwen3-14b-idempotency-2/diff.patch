@@ -1,0 +1,76 @@
+diff --git a/arms/a/features/refund-payment/refund_payment.go b/arms/a/features/refund-payment/refund_payment.go
+new file mode 100644
+index 0000000..b61fb20
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund_payment.go
+@@ -0,0 +1,27 @@
++package refund_payment
++
++import (
++	"context"
++	"fmt"
++	"net/http"
++
++	"github.com/gorilla/mux"
++	"github.com/yourorg/platform"
++	"github.com/yourorg/platform/errors"
++)
++
++// NewService creates a new refund payment service
++func NewService(deps platform.Dependencies) platform.Service {
++	return &refundPaymentService{
++		deps: deps,
++	}
++}
++
++type refundPaymentService struct {
++	deps platform.Dependencies
++}
++
++func (s *refundPaymentService) Handle(ctx context.Context, req *http.Request) (interface{}, error) {
++	// Handle the refund payment logic here
++	return nil, nil
++}
+diff --git a/arms/a/features/refund-payment/refund_payment_test.go b/arms/a/features/refund-payment/refund_payment_test.go
+new file mode 100644
+index 0000000..2caa13d
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund_payment_test.go
+@@ -0,0 +1,37 @@
++package refund_payment
++
++import (
++	"context"
++	"fmt"
++	"net/http"
++	"testing"
++
++	"github.com/gorilla/mux"
++	"github.com/yourorg/platform"
++	"github.com/yourorg/platform/errors"
++)
++
++func TestNewService(t *testing.T) {
++	// Test NewService function
++	deps := platform.Dependencies{}
++	svc := NewService(deps)
++	if svc == nil {
++		t.Fail()
++	}
++}
++
++func TestHandle(t *testing.T) {
++	// Test Handle function
++	ctx := context.Background()
++	req, _ := http.NewRequest("POST", "/payments/123/refund", nil)
++	req = mux.SetURLVars(req, map[string]string{"id": "123"})
++
++	svc := &refundPaymentService{
++		deps: platform.Dependencies{},
++	}
++
++	_, err := svc.Handle(ctx, req)
++	if err != nil {
++		t.Errorf("Handle failed: %v", err)
++	}
++}

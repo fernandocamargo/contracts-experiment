@@ -1,0 +1,25 @@
+diff --git a/checkout/arms/b/features/expire-seat-holds/REQUEST.md b/checkout/arms/b/features/expire-seat-holds/REQUEST.md
+new file mode 100644
+index 0000000..c474c21
+--- /dev/null
++++ b/checkout/arms/b/features/expire-seat-holds/REQUEST.md
+@@ -0,0 +1,19 @@
++# Request for a contract
++
++## The need
++Clock
++Scheduler.Every
++platform.Scoped
++hold.expired
++
++## Why no contract fits
++<the row's eventId>
++
++## The decision the contract asks for
++Register a job with Scheduler.Every, to run every 1 minute(s)
++
++## The proposed signature
++<id>
++
++## What the build must guarantee around it
++func NewService(deps platform.Dependencies) platform.Service

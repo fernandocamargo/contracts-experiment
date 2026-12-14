@@ -1,0 +1,336 @@
+diff --git a/arms/a/features/refund-payment/refund.go b/arms/a/features/refund-payment/refund.go
+new file mode 100644
+index 0000000..d449778
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund.go
+@@ -0,0 +1,124 @@
++package refundpayment
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"regexp"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const eventName = "payments.refund"
++
++var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
++
++type payment struct {
++	ID     string         `json:"id"`
++	Owner  string         `json:"owner"`
++	Amount platform.Money `json:"amount"`
++	Status string         `json:"status"`
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++	breaker := resilience.NewBreaker(deps.Clock, 6, time.Minute)
++	retry := resilience.NewRetry(deps.Clock, breaker, 4)
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /payments/{id}/refund", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, eventName)
++		if !ok || !httpkit.RequireRole(ctx, w, caller, deps.Logger, eventName, "support") {
++			return
++		}
++
++		status, body, err := refund(ctx, deps, retry, caller.Tenant, r)
++		if err != nil {
++			status = httpkit.WriteError(w, err)
++		} else {
++			httpkit.WriteRawJSON(w, status, body)
++		}
++		httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++	})
++	return platform.Service{HTTP: mux}
++}
++
++func refund(ctx context.Context, deps platform.Dependencies, retry resilience.RetryPolicy, tenant string, r *http.Request) (int, json.RawMessage, error) {
++	id := r.PathValue("id")
++	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++	if key == "" {
++		return 0, nil, platform.FieldError{Field: "Idempotency-Key", Message: "required"}
++	}
++	var amount platform.Money
++	raw, err := httpkit.ReadJSON(r, &amount)
++	if err != nil {
++		return 0, nil, err
++	}
++	if amount.Amount <= 0 {
++		return 0, nil, platform.FieldError{Field: "amount", Message: "must be positive"}
++	}
++	if !currencyCode.MatchString(amount.Currency) {
++		return 0, nil, platform.FieldError{Field: "currency", Message: "must be three capital letters"}
++	}
++
++	status, body, _, err := idempotency.Run(ctx, deps.Store, tenant, "refund:"+id, key, idempotency.HashBody(raw), func(tx platform.Tx) (int, any, error) {
++		if err := tx.Lock("payments", id); err != nil {
++			return 0, nil, err
++		}
++		var pay payment
++		version, err := tx.Get("payments", id, &pay)
++		if err != nil {
++			return 0, nil, err
++		}
++		if r.Header.Get("If-Match") != "" {
++			expected, err := httpkit.ParseIfMatch(r)
++			if err != nil {
++				return 0, nil, err
++			}
++			if expected != version {
++				return 0, nil, platform.ErrConflict
++			}
++		}
++		if pay.Status != "captured" {
++			return http.StatusConflict, map[string]string{"error": "payment is not captured"}, nil
++		}
++		if amount.Currency != pay.Amount.Currency || amount.Amount > pay.Amount.Amount {
++			return http.StatusUnprocessableEntity, map[string]string{"error": "refund does not match payment"}, nil
++		}
++
++		var receipt platform.Receipt
++		err = retry.Do(ctx, func(callCtx context.Context) error {
++			var callErr error
++			receipt, callErr = deps.Provider.Refund(callCtx, id, amount)
++			return callErr
++		})
++		// Replay a definitive refusal, but let transient failures roll back for retry.
++		if errors.Is(err, platform.ErrRejected) {
++			return http.StatusUnprocessableEntity, map[string]string{"error": "refund refused"}, nil
++		}
++		if err != nil {
++			return 0, nil, err
++		}
++
++		pay.Status = "refunded"
++		if _, err := tx.Put("payments", id, pay, version); err != nil {
++			return 0, nil, err
++		}
++		payload, err := json.Marshal(map[string]any{"paymentId": id, "amount": amount.Amount})
++		if err != nil {
++			return 0, nil, err
++		}
++		tx.Publish("payment.refunded", platform.Message{
++			ID: "refund-" + id, Body: payload, TraceID: platform.TraceID(ctx),
++		})
++		return http.StatusCreated, map[string]string{
++			"paymentId": id, "receipt": receipt.ID, "status": pay.Status,
++		}, nil
++	})
++	return status, body, err
++}
+diff --git a/arms/a/features/refund-payment/refund_test.go b/arms/a/features/refund-payment/refund_test.go
+new file mode 100644
+index 0000000..3ad6f7b
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund_test.go
+@@ -0,0 +1,200 @@
++package refundpayment
++
++import (
++	"encoding/json"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++const valid = `{"amount":3000,"currency":"EUR"}`
++const support = "token-support"
++
++func setup(t *testing.T) (*memory.World, platform.Service) {
++	t.Helper()
++	w := memory.NewWorld()
++	w.Tokens["foreign"] = platform.Identity{Tenant: "globex", UserID: "staff", Roles: []string{"support"}}
++	err := w.Store.Transaction(t.Context(), func(tx platform.Tx) error {
++		_, err := platform.Scoped(tx, "acme").Put("payments", "x1", payment{
++			ID: "x1", Owner: "ana", Status: "captured", Amount: platform.Money{Amount: 5000, Currency: "EUR"},
++		}, platform.Absent)
++		return err
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return w, NewService(w.Dependencies())
++}
++
++func post(s platform.Service, token, key, body string) *httptest.ResponseRecorder {
++	r := httptest.NewRequest("POST", "/payments/x1/refund", strings.NewReader(body))
++	if token != "" {
++		r.Header.Set("Authorization", "Bearer "+token)
++	}
++	r.Header.Set("Idempotency-Key", key)
++	r.Header.Set(platform.TraceHeader, "tr-refund")
++	rec := httptest.NewRecorder()
++	s.HTTP.ServeHTTP(rec, r)
++	return rec
++}
++
++func checkPayment(t *testing.T, w *memory.World, status string, version int64) {
++	t.Helper()
++	err := w.Store.Transaction(t.Context(), func(tx platform.Tx) error {
++		var p payment
++		v, err := platform.Scoped(tx, "acme").Get("payments", "x1", &p)
++		if v != version || p.Status != status || p.Owner != "ana" || p.Amount.Amount != 5000 || p.Amount.Currency != "EUR" {
++			t.Errorf("unexpected payment at version %d: %+v", v, p)
++		}
++		return err
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestConcurrentRefundAndReplay(t *testing.T) {
++	w, s := setup(t)
++	var wg sync.WaitGroup
++	results := make([]*httptest.ResponseRecorder, 16)
++	for i := range results {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			results[i] = post(s, support, "same", valid)
++		}()
++	}
++	wg.Wait()
++	for _, rec := range results {
++		if rec.Code != 201 || rec.Body.String() != results[0].Body.String() {
++			t.Fatalf("refund: %d %s", rec.Code, rec.Body)
++		}
++	}
++	var answer map[string]string
++	if err := json.Unmarshal(results[0].Body.Bytes(), &answer); err != nil || answer["paymentId"] != "x1" || answer["receipt"] != "rfnd-x1-1" || answer["status"] != "refunded" {
++		t.Fatalf("response: %v, %v", answer, err)
++	}
++	if len(w.Logger.Lines) != len(results) {
++		t.Fatalf("logs: %d", len(w.Logger.Lines))
++	}
++	for _, line := range w.Logger.Lines {
++		if line.TraceID != "tr-refund" || line.Fields["tenant"] != "acme" {
++			t.Fatalf("log: %+v", line)
++		}
++	}
++	if post(s, support, "same", `{"amount":100,"currency":"EUR"}`).Code != 422 ||
++		post(s, support, "other", valid).Code != 409 || post(s, "foreign", "same", valid).Code != 404 {
++		t.Fatal("expected mismatch, already refunded, and tenant isolation")
++	}
++	if w.Provider.Count("refund", "x1") != 1 || w.Provider.Calls[0].TraceID != "tr-refund" {
++		t.Fatalf("calls: %+v", w.Provider.Calls)
++	}
++	checkPayment(t, w, "refunded", 2)
++	msgs := w.Queue.On("payment.refunded")
++	if len(msgs) != 1 || msgs[0].Tenant != "acme" || msgs[0].TraceID != "tr-refund" {
++		t.Fatalf("outbox: %+v", msgs)
++	}
++	var event struct {
++		PaymentID string `json:"paymentId"`
++		Amount    int64  `json:"amount"`
++	}
++	if err := json.Unmarshal(msgs[0].Body, &event); err != nil || event.PaymentID != "x1" || event.Amount != 3000 {
++		t.Fatalf("event: %s", msgs[0].Body)
++	}
++}
++
++func TestInvalidRequests(t *testing.T) {
++	for _, tc := range []struct {
++		token, key, body string
++		want             int
++	}{
++		{"", "k", valid, 401}, {"bad", "k", valid, 401}, {"token-ana", "k", valid, 403},
++		{"foreign", "k", valid, 404}, {support, "", valid, 400}, {support, "k", "{", 400},
++		{support, "k", `{"amount":0,"currency":"EUR"}`, 400},
++		{support, "k", `{"amount":-1,"currency":"EUR"}`, 400},
++		{support, "k", `{"amount":1.5,"currency":"EUR"}`, 400},
++		{support, "k", `{"amount":"5","currency":"EUR"}`, 400},
++		{support, "k", `{"amount":1,"currency":123}`, 400},
++		{support, "k", `{"amount":1,"currency":"EuR"}`, 400},
++		{support, "k", `{"amount":1,"currency":"EU1"}`, 400},
++		{support, "k", `{"amount":5001,"currency":"EUR"}`, 422},
++		{support, "k", `{"amount":1,"currency":"USD"}`, 422},
++	} {
++		w, s := setup(t)
++		rec := post(s, tc.token, tc.key, tc.body)
++		var result map[string]string
++		if rec.Code != tc.want || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result["error"] == "" {
++			t.Errorf("%+v: got %d %s", tc, rec.Code, rec.Body)
++		}
++		if len(w.Provider.Calls) != 0 || len(w.Queue.Published) != 0 || len(w.Logger.Lines) != 1 {
++			t.Fatalf("unexpected effects for %+v", tc)
++		}
++		checkPayment(t, w, "captured", 1)
++	}
++}
++
++func TestRefundRollback(t *testing.T) {
++	for _, table := range []string{"payments", "idempotency"} {
++		t.Run(table, func(t *testing.T) {
++			w, s := setup(t)
++			w.Store.FailWrites(table, true)
++			rec := post(s, support, "k", valid)
++			if rec.Code < 500 || len(w.Queue.Published) != 0 || w.Store.Count("idempotency") != 0 {
++				t.Fatalf("rollback failed: %d %s", rec.Code, rec.Body)
++			}
++			checkPayment(t, w, "captured", 1)
++		})
++	}
++}
++
++func TestRefusalReplayed(t *testing.T) {
++	w, s := setup(t)
++	w.Provider.Errors = []error{platform.ErrRejected}
++	for range 2 {
++		if rec := post(s, support, "k", valid); rec.Code != 422 {
++			t.Fatalf("refusal: %d %s", rec.Code, rec.Body)
++		}
++	}
++	if len(w.Provider.Calls) != 1 || len(w.Clock.Sleeps) != 0 || len(w.Queue.Published) != 0 {
++		t.Fatal("refusal retried or published")
++	}
++	checkPayment(t, w, "captured", 1)
++}
++
++func TestRetryBreakerAndRecovery(t *testing.T) {
++	w, s := setup(t)
++	w.Provider.Errors = []error{platform.ErrTimeout}
++	w.Provider.Always = platform.ErrUnavailable
++	for i, want := range []int{4, 6, 6} {
++		rec := post(s, support, "k", valid)
++		if rec.Code != 503 || len(w.Provider.Calls) != want || len(w.Queue.Published) != 0 {
++			t.Fatalf("round %d: status %d, attempts %d", i, rec.Code, len(w.Provider.Calls))
++		}
++		if i == 0 {
++			if len(w.Clock.Sleeps) != 3 {
++				t.Fatalf("waits: %v", w.Clock.Sleeps)
++			}
++			for j, delay := range w.Clock.Sleeps {
++				base := 50 * time.Millisecond << j
++				if delay < base || delay > base+base/2 {
++					t.Errorf("wait %d: %v", j, delay)
++				}
++			}
++		}
++	}
++	checkPayment(t, w, "captured", 1)
++	w.Clock.Advance(time.Minute)
++	if post(s, support, "k", valid).Code != 503 || len(w.Provider.Calls) != 7 {
++		t.Fatal("failed probe should reopen circuit")
++	}
++	w.Provider.Always = nil
++	w.Clock.Advance(time.Minute)
++	if post(s, support, "k", valid).Code != 201 || len(w.Provider.Calls) != 8 {
++		t.Fatal("expected successful recovery probe")
++	}
++}

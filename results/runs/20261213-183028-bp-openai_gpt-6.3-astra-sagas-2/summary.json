@@ -1,0 +1,65 @@
+{
+ "arm": "bp",
+ "model": "openai/gpt-6.3-astra",
+ "task": "sagas-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 25,
+ "hidden_total": 25,
+ "all_pass": true,
+ "failed_checks": [],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 51,
+ "lines_removed": 16,
+ "seconds": 55,
+ "tokens": {
+  "input": 16973,
+  "output": 1167,
+  "reasoning": 0,
+  "cache.read": 51584,
+  "cache.write": 0
+ },
+ "tool_calls": 12,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 1
+  },
+  "harness": {
+   "build": 1,
+   "vet": 0,
+   "test": 0,
+   "generate": 1,
+   "check": 2
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ },
+ "training_gap": {
+  "counts": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "slope": 0.0,
+  "first": 0,
+  "last": 0,
+  "truncated": false
+ },
+ "token_scan": 0
+}

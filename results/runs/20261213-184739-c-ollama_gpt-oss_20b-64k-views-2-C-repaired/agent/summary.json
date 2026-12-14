@@ -1,0 +1,13 @@
+{
+  "variant": "C-repaired",
+  "status": "passed",
+  "calls": 12,
+  "failed_answers": {
+    "refused": 2
+  },
+  "unassigned_share": 0.9018957345971564,
+  "edit_errors": 0,
+  "repeated_helpers": 3,
+  "dropped_quotes": 5,
+  "findings": null
+}

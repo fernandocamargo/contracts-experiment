@@ -1,0 +1,1 @@
+ALL CHECKS PASSED (go generate, go build, go vet, contractcheck, unfinished features, go test -race)

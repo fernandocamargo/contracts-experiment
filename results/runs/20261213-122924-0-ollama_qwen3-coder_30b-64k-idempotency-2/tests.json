@@ -1,0 +1,90 @@
+{
+ "tests": [
+  {
+   "name": "identity and tenants",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "name": "validation",
+   "passed": true,
+   "ms": 0,
+   "rules": []
+  },
+  {
+   "name": "the operation",
+   "passed": false,
+   "ms": 0,
+   "rules": []
+  },
+  {
+   "name": "repeated requests",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    9
+   ]
+  },
+  {
+   "name": "the same key at the same moment",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    9
+   ]
+  },
+  {
+   "name": "the limit",
+   "passed": true,
+   "ms": 0,
+   "rules": []
+  },
+  {
+   "name": "a refusal",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    12
+   ]
+  },
+  {
+   "name": "retries",
+   "passed": false,
+   "ms": 0,
+   "rules": [
+    12,
+    13
+   ]
+  },
+  {
+   "name": "the circuit breaker",
+   "passed": true,
+   "ms": 10,
+   "rules": [
+    14
+   ]
+  },
+  {
+   "name": "a broken store",
+   "passed": true,
+   "ms": 0,
+   "rules": [
+    20
+   ]
+  }
+ ],
+ "diff": {
+  "files_changed": 1,
+  "lines_added": 171,
+  "lines_removed": 0,
+  "unauthorized_paths": [
+   "srv/cells/20261213-122924-0-ollama_qwen3-coder_30b-64k-idempotency-2/work/go.mod"
+  ]
+ }
+}

@@ -1,0 +1,56 @@
+{
+ "arm": "a",
+ "model": "ollama/gpt-oss:20b-64k",
+ "task": "growth-3",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 0,
+ "hidden_total": 1,
+ "all_pass": false,
+ "failed_checks": [
+  "rows_past_their_time_change_once"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 63,
+ "lines_removed": 0,
+ "seconds": 289,
+ "tokens": {
+  "input": 1669675,
+  "output": 12765,
+  "reasoning": 0,
+  "cache.read": 0,
+  "cache.write": 0
+ },
+ "tool_calls": 58,
+ "unknown_tool_calls": {
+  "search": 10
+ },
+ "edit_errors": 3,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 4
+  },
+  "harness": {
+   "build": 2,
+   "vet": 0,
+   "test": 7,
+   "generate": 0,
+   "check": 2
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ }
+}

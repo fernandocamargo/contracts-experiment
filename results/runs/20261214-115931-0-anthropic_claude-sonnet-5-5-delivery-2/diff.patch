@@ -1,0 +1,205 @@
+diff --git a/arms/a/features/credit-store-balance/creditstorebalance.go b/arms/a/features/credit-store-balance/creditstorebalance.go
+new file mode 100644
+index 0000000..5e6b69e
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/creditstorebalance.go
+@@ -0,0 +1,98 @@
++// Package creditstorebalance consumes "refund.issued" and raises the customer's store balance once per event.
++package creditstorebalance
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"math"
++	"strings"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	Topic         = "refund.issued"
++	consumerName  = "credit_store_balance"
++	table         = "balances"
++	maxDeliveries = 5
++	minAmount     = 1
++	maxAmount     = 10000
++)
++
++type refundEvent struct {
++	EventID  string          `json:"eventId"`
++	Customer string          `json:"customer"`
++	Amount   json.RawMessage `json:"amount"`
++}
++
++// Balance is the row of the balances table.
++type Balance struct {
++	Customer string `json:"customer"`
++	Balance  int64  `json:"balance"`
++}
++
++func parseAmount(raw json.RawMessage) (int64, bool) {
++	if len(raw) == 0 {
++		return 0, false
++	}
++	var number float64
++	if err := json.Unmarshal(raw, &number); err != nil {
++		return 0, false
++	}
++	if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) {
++		return 0, false
++	}
++	if number < minAmount || number > maxAmount {
++		return 0, false
++	}
++	return int64(number), true
++}
++
++// NewService wires the refund.issued consumer.
++func NewService(deps platform.Dependencies) platform.Service {
++	consume := func(ctx context.Context, msg platform.Message) error {
++		if strings.TrimSpace(msg.Tenant) == "" {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "missing tenant")
++		}
++		var evt refundEvent
++		if err := json.Unmarshal(msg.Body, &evt); err != nil {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++		}
++		amount, ok := parseAmount(evt.Amount)
++		if evt.EventID == "" || evt.Customer == "" || !ok {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event")
++		}
++
++		return consumer.ProcessOnce(
++			ctx,
++			deps,
++			consumerName,
++			msg,
++			evt.EventID,
++			maxDeliveries,
++			nil,
++			func(_ context.Context, tx platform.Tx) error {
++				if err := tx.Lock(table, evt.Customer); err != nil {
++					return err
++				}
++				var row Balance
++				version, err := tx.Get(table, evt.Customer, &row)
++				expected := version
++				if errors.Is(err, platform.ErrNotFound) {
++					row = Balance{Customer: evt.Customer}
++					expected = platform.Absent
++				} else if err != nil {
++					return err
++				}
++				row.Customer = evt.Customer
++				row.Balance += amount
++				_, err = tx.Put(table, evt.Customer, row, expected)
++				return err
++			},
++		)
++	}
++
++	return platform.Service{Consumers: map[string]platform.Handler{Topic: consume}}
++}
+diff --git a/arms/a/features/credit-store-balance/creditstorebalance_test.go b/arms/a/features/credit-store-balance/creditstorebalance_test.go
+new file mode 100644
+index 0000000..e19dfe9
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/creditstorebalance_test.go
+@@ -0,0 +1,95 @@
++package creditstorebalance
++
++import (
++	"fmt"
++	"sync"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func msg(id, tenant, body string, attempt int) platform.Message {
++	return platform.Message{ID: id, Topic: Topic, Tenant: tenant, TraceID: "tr-" + id, Attempt: attempt, Body: []byte(body)}
++}
++
++func balance(world *memory.World, tenant, customer string) (Balance, bool) {
++	var row Balance
++	_, ok := world.Store.Read("balances", tenant+"|"+customer, &row)
++	return row, ok
++}
++
++func TestCreditOnceAcrossMessagesAndTenants(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers[Topic]
++	body := `{"eventId":"e1","customer":"k1","amount":120}`
++
++	var wg sync.WaitGroup
++	for i := 0; i < 8; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			if err := handle(t.Context(), msg(fmt.Sprintf("m%d", i), "acme", body, 1)); err != nil {
++				t.Error(err)
++			}
++		}()
++	}
++	wg.Wait()
++	if err := handle(t.Context(), msg("other", "globex", body, 1)); err != nil {
++		t.Fatal(err)
++	}
++	if err := handle(t.Context(), msg("m-2", "acme", `{"eventId":"e2","customer":"k1","amount":5}`, 1)); err != nil {
++		t.Fatal(err)
++	}
++	if row, _ := balance(world, "acme", "k1"); row.Balance != 125 || row.Customer != "k1" {
++		t.Fatalf("acme: %+v", row)
++	}
++	if row, _ := balance(world, "globex", "k1"); row.Balance != 120 {
++		t.Fatalf("globex: %+v", row)
++	}
++}
++
++func TestInvalidGoesToDeadLetter(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers[Topic]
++	bodies := []string{
++		`{nope`, `{"eventId":"e","customer":"","amount":1}`, `{"eventId":"e","customer":"k","amount":0}`,
++		`{"eventId":"e","customer":"k","amount":10001}`, `{"eventId":"e","customer":"k","amount":1.5}`,
++		`{"eventId":"e","customer":"k","amount":"7"}`, `{"customer":"k","amount":7}`,
++	}
++	for i, b := range bodies {
++		if err := handle(t.Context(), msg(fmt.Sprint("b", i), "acme", b, 1)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := handle(t.Context(), msg("nt", "", `{"eventId":"e","customer":"k","amount":7}`, 1)); err != nil {
++		t.Fatal(err)
++	}
++	if len(world.Queue.Dead) != len(bodies)+1 {
++		t.Fatalf("dead: %d", len(world.Queue.Dead))
++	}
++	if world.Store.Count("balances") != 0 {
++		t.Fatal("balance written")
++	}
++}
++
++func TestRetryThenDeadLetter(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers[Topic]
++	world.Store.FailWrites("balances", true)
++	body := `{"eventId":"e1","customer":"k1","amount":10}`
++	for attempt := 1; attempt <= 4; attempt++ {
++		if err := handle(t.Context(), msg("m", "acme", body, attempt)); err == nil {
++			t.Fatalf("attempt %d: want error", attempt)
++		}
++	}
++	if len(world.Queue.Dead) != 0 {
++		t.Fatal("early dead letter")
++	}
++	if err := handle(t.Context(), msg("m", "acme", body, 5)); err != nil {
++		t.Fatal(err)
++	}
++	if len(world.Queue.Dead) != 1 || world.Queue.Dead[0].Reason == "" {
++		t.Fatalf("dead: %+v", world.Queue.Dead)
++	}
++}

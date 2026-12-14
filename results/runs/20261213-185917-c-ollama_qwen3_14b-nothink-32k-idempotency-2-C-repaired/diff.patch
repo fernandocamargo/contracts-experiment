@@ -1,0 +1,74 @@
+diff --git a/checkout/arms/b/features/refund-payment/contracts.go b/checkout/arms/b/features/refund-payment/contracts.go
+index c55c0fa..bceb87e 100644
+--- a/checkout/arms/b/features/refund-payment/contracts.go
++++ b/checkout/arms/b/features/refund-payment/contracts.go
+@@ -1,24 +1,14 @@
+-// Package refundpayment holds the decisions of the feature refund-payment. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package refundpayment
+ 
+ import (
+ 	"context"
+ 	"errors"
++	"regexp"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
+-
+-// Output is the answer.
+-type Output struct{}
+-
+-// Resource is the stored row of payments the request acts on.
+-type Resource struct{}
+-
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
+ 	return nil
+@@ -29,12 +19,40 @@ func Authorize(caller platform.Identity, resource Resource, input Input) error {
+ 	return nil
+ }
+ 
++// Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
++func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
++	return Output{}, errors.New("not decided yet")
++}
++
++var currency = regexp.MustCompile(`^[A-Z]{3}$`)
++
++type Input struct {
++	PaymentID string "json:\"-\" path:\"id\""
++	Amount    int64  "json:\"amount\""
++	Currency  string "json:\"currency\""
++}
++
++type Output struct {
++	PaymentID string "json:\"paymentId\""
++	Receipt   string "json:\"receipt\""
++	Status    string "json:\"status\""
++}
++
++type Resource struct {
++	ID       string         "json:\"id\""
++	Owner    string         "json:\"owner\""
++	Amount   platform.Money "json:\"amount\""
++	Status   string         "json:\"status\""
++	Receipt  string         "json:\"receipt\" omitempty:\"\""
++	Captured int64          "json:\"captured\" omitempty:\"\""
++}
++
+ // Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.
+ func Same(input Input) any {
+ 	return input
+ }
+ 
+-// Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+-func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	return errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)
+ }

@@ -1,0 +1,133 @@
+diff --git a/checkout/arms/b/features/shipment-history-read/contracts.go b/checkout/arms/b/features/shipment-history-read/contracts.go
+index 6ac84d5..2b5a6f7 100644
+--- a/checkout/arms/b/features/shipment-history-read/contracts.go
++++ b/checkout/arms/b/features/shipment-history-read/contracts.go
+@@ -1,5 +1,3 @@
+-// Package shipmenthistoryread holds the decisions of the feature shipment-history-read. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistoryread
+ 
+ import (
+@@ -10,15 +8,6 @@ import (
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
+-
+-// Output is the answer.
+-type Output struct{}
+-
+-// Resource is the stored view shipment-histories the request acts on.
+-type Resource struct{}
+-
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
+ 	return nil
+@@ -33,3 +22,34 @@ func Authorize(caller platform.Identity, resource Resource, input Input) error {
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+ 	return Output{}, errors.New("not decided yet")
+ }
++
++type Event struct {
++	shipmentId string `json:"shipmentId"`
++	customer   string `json:"customer"`
++	sequence   int64  `json:"sequence"`
++	location   string `json:"location"`
++}
++
++type View struct {
++	shipmentId string   `json:"shipmentId"`
++	customer   string   `json:"customer"`
++	entries    []string `json:"entries"`
++}
++
++type Input struct {
++}
++
++type Output struct {
++	Entries []string
++}
++
++type Resource struct {
++	ShipmentId string
++	Customer   string
++	Entries    []string
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	return errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)
++}
+diff --git a/checkout/arms/b/features/shipment-history/contracts.go b/checkout/arms/b/features/shipment-history/contracts.go
+index 676a28f..820818f 100644
+--- a/checkout/arms/b/features/shipment-history/contracts.go
++++ b/checkout/arms/b/features/shipment-history/contracts.go
+@@ -1,21 +1,57 @@
+-// Package shipmenthistory holds the decisions of the feature shipment-history. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistory
+ 
+-import ()
+-
+-// Event is the body of one message.
+-type Event struct{}
+-
+-// View is the read model of one key.
+-type View struct{}
+-
+ // Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
+ func Order(event Event) (string, int64) {
+ 	return "", 0
+ }
+ 
++type Event struct {
++	shipmentId string "json:\"shipmentId\""
++	customer   string "json:\"customer\""
++	sequence   int64  "json:\"sequence\""
++	location   string "json:\"location\""
++}
++
++type View struct {
++	shipmentId string   "json:\"shipmentId\""
++	customer   string   "json:\"customer\""
++	entries    []string "json:\"entries\""
++}
++
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once.
++func Poison(err error) bool {
++	return false
++}
++
++// Project returns the view after one event. The build applies each event once, in order of its sequence.
+ // Project returns the view after one event. The build applies each event once, in order of its sequence.
+ func Project(view View, event Event) (View, error) {
++
++	if event.shipmentId == "" || event.sequence < 1 {
++		return view, nil
++	}
++
++	if view.shipmentId != event.shipmentId {
++
++		if view.shipmentId == "" {
++			view.shipmentId = event.shipmentId
++			view.customer = event.customer
++			view.entries = []string{}
++		}
++
++		return view, nil
++	}
++
++	if event.sequence > int64(len(view.entries)) {
++
++		view.entries = append(view.entries, event.location)
++	} else {
++
++		if event.sequence-1 < int64(len(view.entries)) {
++			view.entries[event.sequence-1] = event.location
++		}
++	}
++
+ 	return view, nil
+ }

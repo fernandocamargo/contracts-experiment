@@ -1,0 +1,155 @@
+diff --git a/checkout/arms/b/features/expire-seat-holds/REQUEST.md b/checkout/arms/b/features/expire-seat-holds/REQUEST.md
+new file mode 100644
+index 0000000..6f05e1c
+--- /dev/null
++++ b/checkout/arms/b/features/expire-seat-holds/REQUEST.md
+@@ -0,0 +1,62 @@
++# Request for a contract
++
++## The need
++
++The feature runs on time, not on a request or a message. The task says:
++
++> Register a job with Scheduler.Every, to run every 1 minute(s). The platform runs it for each tenant.
++
++> Every row whose status is "held" and whose createdAt is 10 minutes or more before now, by the Clock, gets the
++> status "expired". [...] In the same transaction, publish the event `hold.expired`.
++
++> each run of the job for a tenant gives one log line.
++
++The build has no way to register a job with `platform.Scheduler`, to open the tenant's transaction for a run, or to
++write the run's log line. The feature needs all three.
++
++## Why no contract fits
++
++| Contract | Why it does not fit |
++|---|---|
++| `Steps`, `Apply`, `Claim` (HTTP) | They start from a route, a token and a caller. A run has none of them. |
++| `Process` (HTTP, background) | The work starts when a request is accepted (202). Nothing here sends a request, and the interval is not a setting of `capacity`. |
++| `Handle` (consumer) | It starts from a message of a topic. No topic carries "a minute passed", and `Identify` would deduplicate by a message id that a run does not have. |
++| `Project` (projection) | It reads nothing but the view and the event, and must not use the clock. This feature decides by the clock. |
++| Saga steps, `Finish` | They are for one change across services, started by a request with an `Idempotency-Key`. |
++
++`feature.json` also cannot say it: `kind` must be `http`, `saga`, `consumer` or `projection`, and no field holds an
++interval.
++
++## The decision the contract asks for
++
++What one run changes for one tenant: which rows are due now, how each one changes, and which events that publishes.
++
++For this feature the decision is already written in `contracts.go`, as `Run`, with the signature below. It uses only
++what `factory.Env` gives today (`env.Tx`, `env.Clock`, `env.Publish`). Nothing calls it yet.
++
++## The proposed signature
++
++```go
++func Run(ctx context.Context, env factory.Env) error
++```
++
++With a new kind in `feature.json`, for example:
++
++```json
++{"kind": "job", "every": "1m"}
++```
++
++## What the build must guarantee around it
++
++- It registers the job once, with `Scheduler.Every(<the feature's name>, <every>, job)`, when the service is built.
++  The feature's `Mount` and `NewService` in `zz_generated.go` do this, as for every other kind.
++- For each run for a tenant, it makes a new trace id and opens one `Store.Transaction`, scoped with
++  `platform.Scoped(tx, tenant)`. `env.Caller` holds only the tenant. `env.Clock` is the platform's clock.
++- `env.Publish` goes through the outbox. The events carry an id, the trace id and the tenant, and go out only
++  after the commit.
++- When `Run` returns an error, or the commit fails with `platform.ErrConflict`, the transaction rolls back, nothing
++  is published, and the build returns the error to the scheduler. The job runs again at its next time. The build
++  does not retry inside a run.
++- It writes one log line for each run of each tenant, with the tenant, the trace id and the outcome.
++- A run of one tenant never sees another tenant's rows, and a failure for one tenant does not stop the run of the
++  next one.
+diff --git a/checkout/arms/b/features/expire-seat-holds/contracts.go b/checkout/arms/b/features/expire-seat-holds/contracts.go
+new file mode 100644
+index 0000000..ad8a76a
+--- /dev/null
++++ b/checkout/arms/b/features/expire-seat-holds/contracts.go
+@@ -0,0 +1,81 @@
++// Package expireseatholds holds the decisions of the feature expire-seat-holds. No contract of the build calls
++// them yet: see REQUEST.md.
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++)
++
++const (
++	table = "seat-holds"
++	limit = 10 * time.Minute
++)
++
++// Expired is the body of the event hold.expired.
++type Expired struct {
++	HoldID  string `json:"holdId"`
++	EventID string `json:"eventId"`
++}
++
++// Run expires the tenant's holds that are 10 minutes old or older, and publishes hold.expired for each one. An
++// expired hold is no longer "held", so a later run leaves it alone.
++func Run(ctx context.Context, env factory.Env) error {
++	now := env.Clock.Now()
++	var keys []string
++	err := env.Tx.Scan(table, "", func(key string, raw json.RawMessage) bool {
++		if _, due := overdue(raw, now); due {
++			keys = append(keys, key)
++		}
++		return true
++	})
++	if err != nil {
++		return err
++	}
++	for _, key := range keys {
++		var raw json.RawMessage
++		version, err := env.Tx.Get(table, key, &raw)
++		if err != nil {
++			return err
++		}
++		fields, due := overdue(raw, now)
++		if !due {
++			continue
++		}
++		event := Expired{HoldID: text(fields["id"]), EventID: text(fields["eventId"])}
++		if event.HoldID == "" {
++			event.HoldID = key
++		}
++		fields["status"] = json.RawMessage(`"expired"`)
++		if _, err := env.Tx.Put(table, key, fields, version); err != nil {
++			return err
++		}
++		if err := env.Publish("hold.expired", event); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++// overdue returns the row's fields, and whether the row is a held hold that is old enough to expire. A row whose
++// createdAt cannot be read is not known to be old, so it stays.
++func overdue(raw json.RawMessage, now time.Time) (map[string]json.RawMessage, bool) {
++	var fields map[string]json.RawMessage
++	if err := json.Unmarshal(raw, &fields); err != nil || text(fields["status"]) != "held" {
++		return fields, false
++	}
++	created, err := time.Parse(time.RFC3339, text(fields["createdAt"]))
++	if err != nil {
++		return fields, false
++	}
++	return fields, now.Sub(created) >= limit
++}
++
++func text(raw json.RawMessage) string {
++	var value string
++	_ = json.Unmarshal(raw, &value)
++	return value
++}

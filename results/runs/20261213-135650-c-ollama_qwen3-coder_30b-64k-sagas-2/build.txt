@@ -1,0 +1,2 @@
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement
+checkout/arms/b/features/send-replacement/contracts.go:102:43: state.Authorization undefined (type State has no field or method Authorization)

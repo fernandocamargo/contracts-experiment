@@ -1,0 +1,244 @@
+diff --git a/arms/a/features/refund-payment/refund.go b/arms/a/features/refund-payment/refund.go
+new file mode 100644
+index 0000000..0d497cb
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund.go
+@@ -0,0 +1,164 @@
++// Package refundpayment implements POST /payments/{id}/refund.
++package refundpayment
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"regexp"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const eventName = "payment.refund"
++
++var currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
++
++var (
++	errNotRefundable = errors.New("payment is not captured")
++	errOverRefund    = errors.New("refund does not match the payment")
++)
++
++type request struct {
++	Amount   int64  `json:"amount"`
++	Currency string `json:"currency"`
++}
++
++type response struct {
++	PaymentID string `json:"paymentId"`
++	Receipt   string `json:"receipt"`
++	Status    string `json:"status"`
++}
++
++type refundedEvent struct {
++	PaymentID string `json:"paymentId"`
++	Amount    int64  `json:"amount"`
++}
++
++// NewService wires POST /payments/{id}/refund into a platform.Service.
++func NewService(deps platform.Dependencies) platform.Service {
++	breaker := resilience.NewBreaker(deps.Clock, 6, 60*time.Second)
++	retry := resilience.NewRetry(deps.Clock, breaker, 4)
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /payments/{id}/refund", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, eventName)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, eventName, "support") {
++			return
++		}
++
++		fail := func(err error) {
++			var status int
++			switch {
++			case errors.Is(err, errNotRefundable):
++				status = http.StatusConflict
++				platform.WriteError(w, status, "payment cannot be refunded")
++			case errors.Is(err, errOverRefund):
++				status = http.StatusUnprocessableEntity
++				platform.WriteError(w, status, "refund does not match the payment")
++			default:
++				status = httpkit.WriteError(w, err)
++			}
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++		}
++
++		paymentID := r.PathValue("id")
++		key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++
++		var req request
++		raw, err := httpkit.ReadJSON(r, &req)
++		if err != nil {
++			fail(err)
++			return
++		}
++		if key == "" {
++			fail(platform.FieldError{Field: "Idempotency-Key", Message: "required"})
++			return
++		}
++		if req.Amount <= 0 {
++			fail(platform.FieldError{Field: "amount", Message: "must be a whole number above 0"})
++			return
++		}
++		if !currencyPattern.MatchString(req.Currency) {
++			fail(platform.FieldError{Field: "currency", Message: "must be three capital letters"})
++			return
++		}
++
++		bodyHash := idempotency.HashBody(raw)
++		status, body, _, err := idempotency.Run(ctx, deps.Store, caller.Tenant, "refund:"+paymentID, key, bodyHash,
++			func(tx platform.Tx) (int, any, error) {
++				if err := tx.Lock("payments", paymentID); err != nil {
++					return 0, nil, err
++				}
++				var row map[string]json.RawMessage
++				version, err := tx.Get("payments", paymentID, &row)
++				if err != nil {
++					return 0, nil, err
++				}
++				var payStatus string
++				var payAmount platform.Money
++				if err := json.Unmarshal(row["status"], &payStatus); err != nil {
++					return 0, nil, err
++				}
++				if err := json.Unmarshal(row["amount"], &payAmount); err != nil {
++					return 0, nil, err
++				}
++				if payStatus != "captured" {
++					return 0, nil, errNotRefundable
++				}
++				if req.Currency != payAmount.Currency || req.Amount > payAmount.Amount {
++					return 0, nil, errOverRefund
++				}
++
++				refund := platform.Money{Amount: req.Amount, Currency: req.Currency}
++				var receipt platform.Receipt
++				err = retry.Do(ctx, func(callCtx context.Context) error {
++					var callErr error
++					receipt, callErr = deps.Provider.Refund(callCtx, paymentID, refund)
++					return callErr
++				})
++				if err != nil {
++					return 0, nil, err
++				}
++
++				row["status"] = json.RawMessage(`"refunded"`)
++				if _, err := tx.Put("payments", paymentID, row, version); err != nil {
++					return 0, nil, err
++				}
++				payload, err := json.Marshal(refundedEvent{PaymentID: paymentID, Amount: req.Amount})
++				if err != nil {
++					return 0, nil, err
++				}
++				tx.Publish("payment.refunded", platform.Message{
++					ID:      "refund-" + paymentID,
++					Body:    payload,
++					TraceID: platform.TraceID(ctx),
++				})
++				return http.StatusCreated, response{
++					PaymentID: paymentID,
++					Receipt:   receipt.ID,
++					Status:    "refunded",
++				}, nil
++			})
++		if err != nil {
++			fail(err)
++			return
++		}
++
++		httpkit.WriteRawJSON(w, status, body)
++		httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, map[string]any{"paymentId": paymentID})
++	})
++
++	return platform.Service{HTTP: mux}
++}
+diff --git a/arms/a/features/refund-payment/refund_test.go b/arms/a/features/refund-payment/refund_test.go
+new file mode 100644
+index 0000000..f7af8f1
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund_test.go
+@@ -0,0 +1,68 @@
++package refundpayment
++
++import (
++	"bytes"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func TestRefund(t *testing.T) {
++	world := memory.NewWorld()
++	_ = world.Store.Transaction(t.Context(), func(tx platform.Tx) error {
++		_, err := platform.Scoped(tx, "acme").Put("payments", "x1", map[string]any{
++			"id": "x1", "owner": "ana", "status": "captured",
++			"amount": platform.Money{Amount: 5000, Currency: "EUR"},
++		}, platform.Absent)
++		return err
++	})
++	svc := NewService(world.Dependencies())
++
++	do := func(token, key, body string) *httptest.ResponseRecorder {
++		req := httptest.NewRequest(http.MethodPost, "/payments/x1/refund", bytes.NewReader([]byte(body)))
++		req.Header.Set("Authorization", "Bearer "+token)
++		if key != "" {
++			req.Header.Set("Idempotency-Key", key)
++		}
++		rec := httptest.NewRecorder()
++		svc.HTTP.ServeHTTP(rec, req)
++		return rec
++	}
++
++	good := `{"amount":3000,"currency":"EUR"}`
++	if c := do("token-ana", "k", good).Code; c != http.StatusForbidden {
++		t.Fatalf("want 403, got %d", c)
++	}
++	if c := do("token-support", "", good).Code; c != http.StatusBadRequest {
++		t.Fatalf("want 400, got %d", c)
++	}
++	if c := do("token-support", "k", `{"amount":0,"currency":"EUR"}`).Code; c != http.StatusBadRequest {
++		t.Fatalf("want 400, got %d", c)
++	}
++	if c := do("token-support", "k", `{"amount":9000,"currency":"EUR"}`).Code; c != http.StatusUnprocessableEntity {
++		t.Fatalf("want 422, got %d", c)
++	}
++	first := do("token-support", "k", good)
++	if first.Code != http.StatusCreated {
++		t.Fatalf("want 201, got %d %s", first.Code, first.Body.String())
++	}
++	again := do("token-support", "k", good)
++	if again.Code != http.StatusCreated || again.Body.String() != first.Body.String() {
++		t.Fatalf("replay differs: %d %s", again.Code, again.Body.String())
++	}
++	if n := world.Provider.Count("refund", "x1"); n != 1 {
++		t.Fatalf("provider called %d times", n)
++	}
++	if c := do("token-support", "k", `{"amount":100,"currency":"EUR"}`).Code; c != http.StatusUnprocessableEntity {
++		t.Fatalf("want 422, got %d", c)
++	}
++	if c := do("token-support", "k2", good).Code; c != http.StatusConflict {
++		t.Fatalf("want 409, got %d", c)
++	}
++	if len(world.Queue.On("payment.refunded")) != 1 {
++		t.Fatalf("want 1 event")
++	}
++}

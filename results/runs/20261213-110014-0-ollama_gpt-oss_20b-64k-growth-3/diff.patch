@@ -1,0 +1,74 @@
+diff --git a/arms/a/features/expire-seat-holds/service.go b/arms/a/features/expire-seat-holds/service.go
+new file mode 100644
+index 0000000..2dad6cd
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/service.go
+@@ -0,0 +1,68 @@
++package expire
++
++import (
++    "context"
++    "encoding/json"
++    "time"
++
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++// SeatHold represents a seat hold row.
++type SeatHold struct {
++    ID        string    `json:"id"`
++    EventID   string    `json:"eventId"`
++    Customer  string    `json:"customer"`
++    Quantity  int       `json:"quantity"`
++    Status    string    `json:"status"`
++    CreatedAt time.Time `json:"createdAt"`
++}
++
++// NewService registers the background job that expires seat holds.
++func NewService(deps platform.Dependencies) platform.Service {
++    // Every minute, run the expiration logic for each tenant.
++    deps.Scheduler.Every("expire-seat-holds", time.Minute, func(ctx context.Context, tenant string) error {
++        now := deps.Clock.Now()
++        expiredCount := 0
++        err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++            tx := platform.Scoped(rawTx, tenant)
++            var scanErr error
++            if err := tx.Scan("seat-holds", "", func(key string, raw json.RawMessage) bool {
++                var hold SeatHold
++                if e := json.Unmarshal(raw, &hold); e != nil {
++                    scanErr = e
++                    return false
++                }
++                if hold.Status == "held" && now.Sub(hold.CreatedAt) >= 10*time.Minute {
++                    // Lock the row before updating.
++                    if e := tx.Lock("seat-holds", key); e != nil {
++                        scanErr = e
++                        return false
++                    }
++                    hold.Status = "expired"
++                    if _, e := tx.Put("seat-holds", key, hold, platform.Any); e != nil {
++                        scanErr = e
++                        return false
++                    }
++                    // Publish the expiration event.
++                    body, _ := json.Marshal(map[string]string{"holdId": hold.ID, "eventId": hold.EventID})
++                    tx.Publish("hold.expired", platform.Message{Body: body})
++                    expiredCount++
++                }
++                return true
++            }); err != nil {
++                // Scan error already captured.
++                return err
++            }
++            if scanErr != nil {
++                return scanErr
++            }
++            return nil
++        })
++        // Log one line regardless of result; include info about the run.
++        deps.Logger.Log(ctx, "expire-seat-holds", map[string]any{"tenant": tenant, "expiredCount": expiredCount})
++        return err
++    })
++
++    return platform.Service{}
++}

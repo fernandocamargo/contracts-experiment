@@ -1,0 +1,141 @@
+diff --git a/arms/a/features/refund-payment/payment.go b/arms/a/features/refund-payment/payment.go
+new file mode 100644
+index 0000000..650e53b
+--- /dev/null
++++ b/arms/a/features/refund-payment/payment.go
+@@ -0,0 +1,135 @@
++// Package refundpayment implements the POST /payments/{id}/refund endpoint.
++package refundpayment
++
++import (
++    "context"
++    "encoding/json"
++    "net/http"
++    "strings"
++    "time"
++
++    kithttp "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++    kitidempotency "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++    kitresilience "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const eventName = "payments.refund"
++
++// Payment represents a row in the payments table.
++type Payment struct {
++    ID      string          `json:"id"`
++    OwnerID string          `json:"ownerId"`
++    Amount  platform.Money  `json:"amount"`
++    Status  string          `json:"status"`
++}
++
++// Request is the HTTP body.
++type Request struct {
++    Amount   int64  `json:"amount"`
++    Currency string `json:"currency"`
++}
++
++// Response is the JSON body returned on success.
++type Response struct {
++    PaymentID string `json:"paymentId"`
++    Receipt   string `json:"receipt"`
++    Status    string `json:"status"`
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++    // Circuit breaker for provider calls: opens after 6 consecutive failures.
++    breaker := kitresilience.NewBreaker(deps.Clock, 6, 60*time.Second)
++    retry := kitresilience.NewRetry(deps.Clock, breaker, 3) // up to 4 attempts total
++
++    mux := http.NewServeMux()
++    mux.HandleFunc("POST /payments/{id}/refund", func(w http.ResponseWriter, r *http.Request) {
++        ctx := kithttp.EnsureTrace(w, r, deps.Clock)
++
++        caller, ok := kithttp.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, eventName)
++        if !ok {
++            return
++        }
++        if !kithttp.RequireRole(ctx, w, caller, deps.Logger, eventName, "support") {
++            return
++        }
++
++        paymentID := r.PathValue("id")
++        key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++        if key == "" {
++            status := kithttp.WriteError(w, platform.FieldError{Field: "Idempotency-Key", Message: "required"})
++            kithttp.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++            return
++        }
++
++        var req Request
++        raw, err := kithttp.ReadJSON(r, &req)
++        if err != nil {
++            status := kithttp.WriteError(w, err)
++            kithttp.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++            return
++        }
++        if req.Amount <= 0 {
++            status := kithttp.WriteError(w, platform.FieldError{Field: "amount", Message: "must be positive"})
++            kithttp.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++            return
++        }
++        if len(req.Currency) != 3 {
++            status := kithttp.WriteError(w, platform.FieldError{Field: "currency", Message: "must be a 3-letter code"})
++            kithttp.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++            return
++        }
++
++        bodyHash := kitidempotency.HashBody(raw)
++        status, respRaw, _, err := kitidempotency.Run(ctx, deps.Store, caller.Tenant, "refund:"+paymentID, key, bodyHash, func(tx platform.Tx) (int, any, error) {
++            // lock and read payment
++            if err := tx.Lock("payments", paymentID); err != nil {
++                return 0, nil, err
++            }
++            var pay Payment
++            version, err := tx.Get("payments", paymentID, &pay)
++            if err != nil {
++                return 0, nil, err
++            }
++            // status must be "captured"
++            if pay.Status != "captured" {
++                return 0, nil, platform.ErrConflict
++            }
++            // currency and amount validation
++            if req.Currency != pay.Amount.Currency || req.Amount > pay.Amount.Amount {
++                return 0, nil, platform.ErrRejected
++            }
++
++            var receipt platform.Receipt
++            err = retry.Do(ctx, func(callCtx context.Context) error {
++                var callErr error
++                receipt, callErr = deps.Provider.Refund(callCtx, paymentID, platform.Money{Amount: req.Amount, Currency: req.Currency})
++                // note: provider takes full amount? spec says refund amount provided in request; but we ignore req.Amount? Wait spec says Refund(ctx,paymentID,<amount>); pass requested amount.
++                return callErr
++            })
++            if err != nil {
++                return 0, nil, err
++            }
++            // update status
++            pay.Status = "refunded"
++            if _, err := tx.Put("payments", paymentID, pay, version); err != nil {
++                return 0, nil, err
++            }
++                        eventBody := struct{PaymentID string `json:"paymentId"`; Amount int64 `json:"amount"`}{PaymentID: paymentID, Amount: req.Amount}
++            payloadBytes, _ := json.Marshal(eventBody)
++            tx.Publish("payment.refunded", platform.Message{ID: "refund-" + paymentID + "-" + key, Body: payloadBytes, TraceID: platform.TraceID(ctx)})
++            return http.StatusCreated, Response{PaymentID: paymentID, Receipt: receipt.ID, Status: "refunded"}, nil
++        })
++        if err != nil {
++            code := kithttp.WriteError(w, err)
++            kithttp.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, code, nil)
++            return
++        }
++
++        // success
++        kithttp.WriteRawJSON(w, status, respRaw)
++        kithttp.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, map[string]any{"paymentId": paymentID})
++    })
++
++    return platform.Service{HTTP: mux}
++}

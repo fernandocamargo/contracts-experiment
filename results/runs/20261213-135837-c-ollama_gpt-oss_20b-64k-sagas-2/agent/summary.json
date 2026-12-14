@@ -1,0 +1,13 @@
+{
+  "variant": "",
+  "status": "passed",
+  "calls": 9,
+  "failed_answers": {
+    "go_parse": 1
+  },
+  "unassigned_share": 1,
+  "edit_errors": 0,
+  "repeated_helpers": 0,
+  "dropped_quotes": 29,
+  "findings": null
+}

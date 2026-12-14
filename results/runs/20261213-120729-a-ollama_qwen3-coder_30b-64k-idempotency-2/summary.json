@@ -1,0 +1,68 @@
+{
+ "arm": "a",
+ "model": "ollama/qwen3-coder:30b-64k",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 0,
+ "hidden_total": 10,
+ "all_pass": false,
+ "failed_checks": [
+  "identity_and_tenants",
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "the_limit",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker",
+  "a_broken_store"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [
+  "FINAL-SOLUTION.md",
+  "SUMMARY.md",
+  "srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund.go",
+  "srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund_test.go"
+ ],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 0,
+ "lines_removed": 0,
+ "seconds": 748,
+ "tokens": {
+  "input": 4216483,
+  "output": 42948,
+  "reasoning": 0,
+  "cache.read": 0,
+  "cache.write": 0
+ },
+ "tool_calls": 143,
+ "unknown_tool_calls": {},
+ "edit_errors": 6,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 4,
+   "vet": 1,
+   "test": 8,
+   "generate": 0,
+   "check": 3
+  },
+  "harness": {
+   "build": 14,
+   "vet": 0,
+   "test": 6,
+   "generate": 0,
+   "check": 3
+  },
+  "edited": true,
+  "build_after_last_edit": false,
+  "test_after_last_edit": false
+ }
+}

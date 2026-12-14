@@ -1,0 +1,122 @@
+[
+  {
+    "folder": "checkout/arms/b/features/shipment-history",
+    "kind": "projection",
+    "feature": {
+      "attempts": 3,
+      "kind": "projection",
+      "topic": "shipment.scanned",
+      "view": "shipment-histories"
+    },
+    "types": [
+      {
+        "name": "Event",
+        "comment": "Event is the body of one message."
+      },
+      {
+        "name": "View",
+        "comment": "View is the read model of one key."
+      }
+    ],
+    "slots": [
+      {
+        "name": "Order",
+        "signature": "func Order(event Event) (string, int64)",
+        "comment": "Order returns the key of the view the event changes, and the event's sequence for that key, from 1.",
+        "optional": false
+      },
+      {
+        "name": "Project",
+        "signature": "func Project(view View, event Event) (View, error)",
+        "comment": "Project returns the view after one event. The build applies each event once, in order of its sequence.",
+        "optional": false
+      },
+      {
+        "name": "Poison",
+        "signature": "func Poison(err error) bool",
+        "comment": "Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.",
+        "optional": true
+      }
+    ],
+    "groups": [
+      [
+        "Order"
+      ],
+      [
+        "Project"
+      ],
+      [
+        "Poison"
+      ]
+    ]
+  },
+  {
+    "folder": "checkout/arms/b/features/shipment-history-read",
+    "kind": "http",
+    "feature": {
+      "resource": {
+        "param": "id",
+        "view": "shipment-histories"
+      },
+      "roles": [
+        "customer",
+        "support"
+      ],
+      "route": "GET /shipments/{id}/history"
+    },
+    "types": [
+      {
+        "name": "Input",
+        "comment": "Input is the request: its JSON body, and its path and query parameters (tags path:\"name\" and query:\"name\")."
+      },
+      {
+        "name": "Output",
+        "comment": "Output is the answer."
+      },
+      {
+        "name": "Resource",
+        "comment": "Resource is the stored view shipment-histories the request acts on."
+      }
+    ],
+    "slots": [
+      {
+        "name": "Validate",
+        "signature": "func Validate(input Input) error",
+        "comment": "Validate returns a platform.FieldError for the first wrong argument. The build answers 400.",
+        "optional": false
+      },
+      {
+        "name": "Authorize",
+        "signature": "func Authorize(caller platform.Identity, resource Resource, input Input) error",
+        "comment": "Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.",
+        "optional": false
+      },
+      {
+        "name": "Steps",
+        "signature": "func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error)",
+        "comment": "Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.",
+        "optional": false
+      },
+      {
+        "name": "Transient",
+        "signature": "func Transient(err error) bool",
+        "comment": "Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.",
+        "optional": true
+      }
+    ],
+    "groups": [
+      [
+        "Validate"
+      ],
+      [
+        "Authorize"
+      ],
+      [
+        "Steps"
+      ],
+      [
+        "Transient"
+      ]
+    ]
+  }
+]

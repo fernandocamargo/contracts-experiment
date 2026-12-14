@@ -1,0 +1,54 @@
+{
+ "arm": "a",
+ "model": "ollama/qwen3-coder:30b-64k",
+ "task": "growth-3",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 0,
+ "hidden_total": 1,
+ "all_pass": false,
+ "failed_checks": [
+  "rows_past_their_time_change_once"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 51,
+ "lines_removed": 0,
+ "seconds": 624,
+ "tokens": {
+  "input": 2977937,
+  "output": 37938,
+  "reasoning": 0,
+  "cache.read": 0,
+  "cache.write": 0
+ },
+ "tool_calls": 89,
+ "unknown_tool_calls": {},
+ "edit_errors": 5,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 4,
+   "vet": 2,
+   "test": 2,
+   "generate": 0,
+   "check": 5
+  },
+  "harness": {
+   "build": 11,
+   "vet": 0,
+   "test": 5,
+   "generate": 0,
+   "check": 2
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ }
+}

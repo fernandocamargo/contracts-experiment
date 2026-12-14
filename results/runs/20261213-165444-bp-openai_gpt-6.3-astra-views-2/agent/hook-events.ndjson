@@ -1,0 +1,1 @@
+{"ts_ms":1797177322122,"tool":"patch","files":["checkout/arms/b/features/shipment-history/contracts.go","checkout/arms/b/features/shipment-history-read/contracts.go"],"steps":[{"name":"go generate ./features","ms":1135,"ok":true},{"name":"go build ./...","ms":520,"ok":true},{"name":"contractcheck","ms":600,"ok":true}],"ok":true,"rules":[],"lines":1}

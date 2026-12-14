@@ -1,0 +1,7 @@
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement","Action":"build-output","Output":"# github.com/fernandocamargo/contracts-experiment/checkout/zzcheck\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement","Action":"build-output","Output":"checkout/zzcheck/hidden_test.go:6:2: no required module provides package github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement; to add it:\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement","Action":"build-output","Output":"\tgo get github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement","Action":"build-fail"}
+{"Time":"2026-12-14T11:02:20.065369+01:00","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-14T11:02:20.065432+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck [setup failed]\n","OutputType":"frame"}
+{"Time":"2026-12-14T11:02:20.06545+01:00","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0,"FailedBuild":"github.com/fernandocamargo/contracts-experiment/arms/a/features/send-replacement"}

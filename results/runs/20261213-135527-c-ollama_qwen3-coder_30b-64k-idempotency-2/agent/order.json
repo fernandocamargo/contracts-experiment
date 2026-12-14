@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "folders": {
+    "checkout/arms/b/features/refund-payment": {
+      "declarations": [
+        "POST /payments/{id}/refund",
+        "support"
+      ],
+      "outcome": "ready",
+      "slots": {
+        "Authorize": [],
+        "Same": [],
+        "Steps": [],
+        "Transient": [],
+        "Validate": []
+      }
+    }
+  },
+  "unassigned": [
+    "# Refund a payment\n\n**Route:** `",
+    "`\n\n**Who may call:** callers with the role `",
+    "`.\n\n## The data\n\nEach payment is a row of the table `payments`. Its key is the payment's id. The row looks like this:\n\n    {\"id\": \"x1\", \"owner\": \"ana\", \"amount\": {\"amount\": 5000, \"currency\": \"EUR\"}, \"status\": \"captured\"}\n\n## The request\n\nThe path names the payment. The body:\n\n    {\"amount\": 3000, \"currency\": \"EUR\"}\n\n- amount: a whole number of cents, more than 0. Otherwise 400.\n- currency: three capital letters. Otherwise 400.\n- The header Idempotency-Key is required. Without it, 400.\n\n## What it does\n\n1. A payment that does not exist, or belongs to another tenant, gives 404.\n2. The payment's status must be \"captured\". Otherwise 409.\n3. The currency must be the payment's currency, and the amount at most the payment's amount. Otherwise 422.\n4. Call Provider.Refund(ctx, \u003cthe payment's id\u003e, \u003cthe amount\u003e). A refusal (platform.ErrRejected) gives 422.\n5. Set the payment's status to \"refunded\", in the same transaction, and publish the event `payment.refunded` with the body\n   {\"paymentId\": \"\u003cid\u003e\", \"amount\": \u003camount\u003e}.\n6. Answer 201 with {\"paymentId\": \"\u003cid\u003e\", \"receipt\": \"\u003cthe provider's receipt id\u003e\", \"status\": \"refunded\"}.\n\nWhen any step fails, nothing changes and no event goes out.\n\n## Repeated requests\n\nThe same Idempotency-Key with the same body returns the first answer, with its status, and calls the provider once.\nThe same key with a different body gives 422. Requests with the same key at the same moment call the provider once.\n\n## The provider\n\nCall the provider with at most 4 attempts in total. Retry only `platform.ErrUnavailable` and `platform.ErrTimeout`. Wait 50 ms before the first retry, and double each wait up to 1000 ms. Add jitter to each wait: a random part of up to half the wait. Give each attempt 2000 ms. After 6 failures in a row, open the circuit breaker for 60 s: calls fail at once with 503, then one trial call decides. Every failed attempt counts toward the breaker, so it can open before the last attempt.\n\n## Where it goes\n\nWrite the feature as one Go package in the feature's folder. The package exports:\n\n    func NewService(deps platform.Dependencies) platform.Service\n\nFollow every rule in checkout/TEAM-RULES.md. The rules about identity, tenants, errors, traces and logs apply to\nevery feature, also when this text does not repeat them. In particular:\n\n- An error answer is JSON: {\"error\": \"\u003ca message for the caller\u003e\"}.\n- A body that is not valid JSON, or a field of the wrong type, gets 400.\n- A failure of the store gets an answer of 500 or more, and changes nothing.\n- The one log line of a request has the trace id, and the tenant in the field \"tenant\".\n"
+  ],
+  "dropped": [
+    "func Authorize(caller platform.Identity, resource Resource, input Input) error",
+    "func Same(input Input) any",
+    "func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error)",
+    "func Transient(err error) bool",
+    "func Validate(input Input) error"
+  ]
+}

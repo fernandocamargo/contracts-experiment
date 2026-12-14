@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "folders": {
+    "checkout/arms/b/features/shipment-history": {
+      "declarations": [],
+      "outcome": "ready",
+      "slots": {
+        "Order": [],
+        "Poison": [],
+        "Project": []
+      }
+    },
+    "checkout/arms/b/features/shipment-history-read": {
+      "declarations": [],
+      "outcome": "ready",
+      "slots": {
+        "Authorize": [],
+        "Steps": [],
+        "Transient": [],
+        "Validate": []
+      }
+    }
+  },
+  "unassigned": [
+    "# Show a shipment's history\n\nThis task has two parts: a consumer that keeps a view, and a route that reads it.\n\n## The events\n\n**Consumes:** the topic `shipment.scanned`. Each event:\n\n    {\"shipmentId\": \"o1\", \"customer\": \"ana\", \"sequence\": 1, \"location\": \"\u003ctext\u003e\"}\n\n- shipmentId: the shipment. Not empty.\n- customer: the user id of the shipment's customer.\n- sequence: the event's place among the events of this shipment: 1, 2, 3 and so on, with no gaps.\n- location: what the view lists.\n\nThe queue delivers events late, early, and more than once. An event without a shipmentId or with a sequence below 1 can\nnever succeed: it goes to the dead letter queue at once.\n\n## The view\n\nKeep one view for each shipment, in the table `shipment-histories`, scoped to the message's tenant. The view lists the location of\neach event, once, in the order of their sequence:\n\n    {\"shipmentId\": \"o1\", \"customer\": \"ana\", \"entries\": [\"\u003ctext of event 1\u003e\", \"\u003ctext of event 2\u003e\"]}\n\nAn event that arrives early waits until every event before it has arrived. The view never shows it before them: a\nreader never sees event 3 without event 2. A replay of every event gives the same view.\n\n## The route\n\n**Route:** `GET /shipments/{id}/history`\n\n**Who may call:** callers with the role `customer` or `support`. A customer may read only the view of\ntheir own shipment; another customer gets 403.\n\n1. A A shipment with no view yet, or in another tenant, gives 404.\n2. Answer 200 with {\"entries\": [...]}: the entries that the view shows now.\n\n## Where it goes\n\nThe feature's service has both parts: the handler of the topic in Consumers, and the route in HTTP. Its package\nexports:\n\n    func NewService(deps platform.Dependencies) platform.Service\n\nFollow every rule in checkout/TEAM-RULES.md. A message without a tenant, or whose body is not the event's JSON, goes\nto the dead letter queue at once. The reason of a dead letter never holds an internal error text. Each delivery and\neach request gives one log line, with its trace id, and its tenant in the field \"tenant\". An error answer is JSON:\n{\"error\": \"\u003ca message for the caller\u003e\"}.\n"
+  ]
+}

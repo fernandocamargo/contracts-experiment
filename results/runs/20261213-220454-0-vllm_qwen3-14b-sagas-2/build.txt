@@ -1,0 +1,8 @@
+arms/a/features/send-replacement/handler.go:10:2: no required module provides package github.com/gorilla/mux; to add it:
+	go get github.com/gorilla/mux
+arms/a/features/send-replacement/main.go:11:2: no required module provides package github.com/opentracing/opentracing-go; to add it:
+	go get github.com/opentracing/opentracing-go
+arms/a/features/send-replacement/handler.go:11:2: no required module provides package github.com/yourorg/platform; to add it:
+	go get github.com/yourorg/platform
+arms/a/features/send-replacement/handler.go:12:2: no required module provides package github.com/yourorg/platform/errors; to add it:
+	go get github.com/yourorg/platform/errors

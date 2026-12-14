@@ -1,0 +1,53 @@
+{
+ "arm": "c",
+ "model": "ollama/gpt-oss:20b-64k",
+ "task": "sagas-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 8,
+ "hidden_total": 25,
+ "all_pass": false,
+ "failed_checks": [
+  "the_request",
+  "every_step_succeeds",
+  "repeated_requests",
+  "the_step_capture_refused",
+  "the_step_capture_down",
+  "the_final_write_fails",
+  "a_crash_before_the_step_reserve",
+  "a_crash_after_the_step_reserve",
+  "a_crash_before_the_step_label",
+  "a_crash_after_the_step_label",
+  "a_crash_before_the_step_price",
+  "a_crash_after_the_step_price",
+  "a_crash_before_the_step_capture",
+  "a_crash_after_the_step_capture",
+  "a_crash_during_the_undos",
+  "the_deadline_passes_during_a_crash",
+  "tenants"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 76,
+ "lines_removed": 17,
+ "seconds": 190,
+ "tokens": {
+  "input": 63212,
+  "output": 3376
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 11,
+ "failed_answers": {
+  "refused": 4
+ },
+ "unassigned_share": 1,
+ "variant": "",
+ "repeated_helpers": 0,
+ "driver_status": "passed",
+ "build_runs": null
+}

@@ -1,0 +1,138 @@
+diff --git a/checkout/arms/b/features/shipment-history-read/contracts.go b/checkout/arms/b/features/shipment-history-read/contracts.go
+index 6ac84d5..130aa2e 100644
+--- a/checkout/arms/b/features/shipment-history-read/contracts.go
++++ b/checkout/arms/b/features/shipment-history-read/contracts.go
+@@ -1,5 +1,3 @@
+-// Package shipmenthistoryread holds the decisions of the feature shipment-history-read. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistoryread
+ 
+ import (
+@@ -10,26 +8,49 @@ import (
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++type Input struct {
++	ShipmentID string "json:\"-\" path:\"id\""
++}
+ 
+-// Output is the answer.
+-type Output struct{}
++type Output struct {
++	Entries []string "json:\"entries\""
++}
+ 
+-// Resource is the stored view shipment-histories the request acts on.
+-type Resource struct{}
++type Resource struct {
++	ShipmentID string   "json:\"shipmentId\""
++	Customer   string   "json:\"customer\""
++	Entries    []string "json:\"entries\""
++}
+ 
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
++	if input.ShipmentID == "" {
++		return platform.FieldError{Field: "id", Message: "shipmentId must be provided"}
++	}
+ 	return nil
+ }
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
++// Authorize decides whether the caller can view the history of a shipment.
++// If the caller is not support or the owner of the shipment, it returns factory.Forbidden
++// which causes a 403 response. A resource from another tenant never reaches this function;
++// that case results in a 404 before Authorize runs.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
+-	return nil
++	if caller.Has("support") || caller.UserID == resource.Customer {
++		return nil
++	}
++	return factory.Forbidden("only the customer or support may see this shipment history")
+ }
+ 
++// Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ // Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	return Output{Entries: resource.Entries}, nil
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++// Transient decides which failures of another service may be retried.
++// Without it, only platform.ErrUnavailable and platform.ErrTimeout are retried.
++func Transient(err error) bool {
++	return errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)
+ }
+diff --git a/checkout/arms/b/features/shipment-history/contracts.go b/checkout/arms/b/features/shipment-history/contracts.go
+index 676a28f..1616d0e 100644
+--- a/checkout/arms/b/features/shipment-history/contracts.go
++++ b/checkout/arms/b/features/shipment-history/contracts.go
+@@ -1,21 +1,56 @@
+-// Package shipmenthistory holds the decisions of the feature shipment-history. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistory
+ 
+-import ()
++import "errors"
+ 
+-// Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	ShipmentID string "json:\"shipmentId\""
++	Customer   string "json:\"customer\""
++	Sequence   int64  "json:\"sequence\""
++	Location   string "json:\"location\""
++}
+ 
+-// View is the read model of one key.
+-type View struct{}
++type View struct {
++	ShipmentID string   "json:\"shipmentId\""
++	Customer   string   "json:\"customer\""
++	Entries    []string "json:\"entries\""
++}
+ 
+ // Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
++// Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
++// If the event has an invalid ShipmentID or Sequence less than 1, the message is routed to DLQ.
+ func Order(event Event) (string, int64) {
+-	return "", 0
++	if event.ShipmentID == "" || event.Sequence < 1 {
++		return "", 0
++	}
++	return event.ShipmentID, event.Sequence
++}
++
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once.
++// Without it: malformed messages, invalid fields, refusals and 4xx errors.
++func Poison(err error) bool {
++
++	return false
+ }
+ 
+ // Project returns the view after one event. The build applies each event once, in order of its sequence.
++// Project returns the view after one event.
++// The build applies each event once, in order of its sequence.
+ func Project(view View, event Event) (View, error) {
+-	return view, nil
++	if view.ShipmentID == "" && view.Customer == "" {
++		view.ShipmentID = event.ShipmentID
++		view.Customer = event.Customer
++	}
++	expected := int64(len(view.Entries) + 1)
++	switch {
++	case event.Sequence == expected:
++		view.Entries = append(view.Entries, event.Location)
++		return view, nil
++	case event.Sequence < expected:
++
++		return view, nil
++	default:
++
++		return view, errors.New("out of order sequence")
++	}
+ }

@@ -1,0 +1,920 @@
+diff --git a/arms/a/features/refund-payment/refund.go b/arms/a/features/refund-payment/refund.go
+new file mode 100644
+index 0000000..faa9ded
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund.go
+@@ -0,0 +1,223 @@
++// Package refundpayment implements POST /payments/{id}/refund: a support agent refunds a captured payment
++// through the payment provider, exactly once per Idempotency-Key.
++package refundpayment
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	eventName      = "payments.refund"
++	paymentsTable  = "payments"
++	refundedTopic  = "payment.refunded"
++	statusCaptured = "captured"
++	statusRefunded = "refunded"
++
++	providerAttempts  = 4
++	breakerThreshold  = 6
++	breakerCooldown   = 60 * time.Second
++	idempotencyHeader = "Idempotency-Key"
++)
++
++var (
++	errNotCaptured      = errors.New("payment is not captured")
++	errCurrencyMismatch = errors.New("currency does not match the payment")
++	errAmountTooLarge   = errors.New("amount exceeds the payment")
++)
++
++// Request is the HTTP body of POST /payments/{id}/refund.
++type Request struct {
++	Amount   int64  `json:"amount"`
++	Currency string `json:"currency"`
++}
++
++// Response is the JSON body answered with 201.
++type Response struct {
++	PaymentID string `json:"paymentId"`
++	Receipt   string `json:"receipt"`
++	Status    string `json:"status"`
++}
++
++// Event is the body of the payment.refunded message.
++type Event struct {
++	PaymentID string `json:"paymentId"`
++	Amount    int64  `json:"amount"`
++}
++
++// NewService wires POST /payments/{id}/refund into a platform.Service.
++func NewService(deps platform.Dependencies) platform.Service {
++	breaker := resilience.NewBreaker(deps.Clock, breakerThreshold, breakerCooldown)
++	retry := resilience.NewRetry(deps.Clock, breaker, providerAttempts)
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /payments/{id}/refund", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, eventName)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, eventName, "support") {
++			return
++		}
++
++		paymentID := r.PathValue("id")
++		fail := func(err error) {
++			status := writeFailure(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, map[string]any{"paymentId": paymentID})
++		}
++
++		key := strings.TrimSpace(r.Header.Get(idempotencyHeader))
++		if key == "" {
++			fail(platform.FieldError{Field: idempotencyHeader, Message: "required"})
++			return
++		}
++
++		// Rule 7: the spec does not require If-Match, so the check applies only when the caller sends one.
++		expected := platform.Any
++		if ifMatch := strings.TrimSpace(r.Header.Get("If-Match")); ifMatch != "" && ifMatch != "*" {
++			version, err := httpkit.ParseIfMatch(r)
++			if err != nil {
++				fail(err)
++				return
++			}
++			expected = version
++		}
++
++		var req Request
++		raw, err := httpkit.ReadJSON(r, &req)
++		if err != nil {
++			fail(err)
++			return
++		}
++		if req.Amount <= 0 {
++			fail(platform.FieldError{Field: "amount", Message: "must be a whole number of cents greater than 0"})
++			return
++		}
++		if !isCurrency(req.Currency) {
++			fail(platform.FieldError{Field: "currency", Message: "must be three capital letters"})
++			return
++		}
++
++		status, body, replayed, err := idempotency.Run(ctx, deps.Store, caller.Tenant, "refund:"+paymentID, key, idempotency.HashBody(raw),
++			func(tx platform.Tx) (int, any, error) {
++				if err := tx.Lock(paymentsTable, paymentID); err != nil {
++					return 0, nil, err
++				}
++				// The row is kept as raw fields so that fields this feature does not know survive the update.
++				row := map[string]json.RawMessage{}
++				version, err := tx.Get(paymentsTable, paymentID, &row)
++				if err != nil {
++					return 0, nil, err
++				}
++				if expected != platform.Any && expected != version {
++					return 0, nil, platform.ErrConflict
++				}
++				var paid platform.Money
++				var current string
++				if err := decodeField(row, "amount", &paid); err != nil {
++					return 0, nil, err
++				}
++				if err := decodeField(row, "status", &current); err != nil {
++					return 0, nil, err
++				}
++				if current != statusCaptured {
++					return 0, nil, errNotCaptured
++				}
++				if req.Currency != paid.Currency {
++					return 0, nil, errCurrencyMismatch
++				}
++				if req.Amount > paid.Amount {
++					return 0, nil, errAmountTooLarge
++				}
++
++				// The write is staged before the provider is called, so a store that refuses the write
++				// fails the request before any money moves. A provider failure rolls the write back.
++				row["status"] = json.RawMessage(`"` + statusRefunded + `"`)
++				if _, err := tx.Put(paymentsTable, paymentID, row, version); err != nil {
++					return 0, nil, err
++				}
++
++				var receipt platform.Receipt
++				err = retry.Do(ctx, func(callCtx context.Context) error {
++					var callErr error
++					receipt, callErr = deps.Provider.Refund(callCtx, paymentID, platform.Money{Amount: req.Amount, Currency: req.Currency})
++					return callErr
++				})
++				if err != nil {
++					return 0, nil, err
++				}
++
++				payload, err := json.Marshal(Event{PaymentID: paymentID, Amount: req.Amount})
++				if err != nil {
++					return 0, nil, err
++				}
++				tx.Publish(refundedTopic, platform.Message{
++					ID:      refundedTopic + ":" + paymentID,
++					Body:    payload,
++					TraceID: platform.TraceID(ctx),
++				})
++				return http.StatusCreated, Response{PaymentID: paymentID, Receipt: receipt.ID, Status: statusRefunded}, nil
++			},
++		)
++		if err != nil {
++			fail(err)
++			return
++		}
++
++		httpkit.WriteRawJSON(w, status, body)
++		httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, map[string]any{"paymentId": paymentID, "replayed": replayed})
++	})
++
++	return platform.Service{HTTP: mux}
++}
++
++func isCurrency(code string) bool {
++	if len(code) != 3 {
++		return false
++	}
++	for i := 0; i < len(code); i++ {
++		if code[i] < 'A' || code[i] > 'Z' {
++			return false
++		}
++	}
++	return true
++}
++
++func decodeField(row map[string]json.RawMessage, name string, dst any) error {
++	raw, ok := row[name]
++	if !ok {
++		return nil
++	}
++	return json.Unmarshal(raw, dst)
++}
++
++// writeFailure answers the feature's own business errors, and leaves every other error to httpkit.WriteError.
++func writeFailure(w http.ResponseWriter, err error) int {
++	switch {
++	case errors.Is(err, errNotCaptured):
++		platform.WriteError(w, http.StatusConflict, "payment is not captured")
++		return http.StatusConflict
++	case errors.Is(err, errCurrencyMismatch):
++		platform.WriteError(w, http.StatusUnprocessableEntity, "currency does not match the payment")
++		return http.StatusUnprocessableEntity
++	case errors.Is(err, errAmountTooLarge):
++		platform.WriteError(w, http.StatusUnprocessableEntity, "amount exceeds the payment")
++		return http.StatusUnprocessableEntity
++	case errors.Is(err, platform.ErrRejected):
++		platform.WriteError(w, http.StatusUnprocessableEntity, "refund refused by the payment provider")
++		return http.StatusUnprocessableEntity
++	default:
++		return httpkit.WriteError(w, err)
++	}
++}
+diff --git a/arms/a/features/refund-payment/refund_test.go b/arms/a/features/refund-payment/refund_test.go
+new file mode 100644
+index 0000000..fe0e369
+--- /dev/null
++++ b/arms/a/features/refund-payment/refund_test.go
+@@ -0,0 +1,685 @@
++package refundpayment
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++const (
++	supportToken       = "token-support"
++	globexSupportToken = "token-globex-support"
++	validBody          = `{"amount":3000,"currency":"EUR"}`
++)
++
++type call struct {
++	token   string
++	path    string
++	body    string
++	key     string
++	trace   string
++	ifMatch string
++}
++
++func newWorld() *memory.World {
++	world := memory.NewWorld()
++	world.Tokens[globexSupportToken] = platform.Identity{UserID: "gus", Tenant: "globex", Roles: []string{"support"}}
++	return world
++}
++
++func seed(world *memory.World, tenant string, id string, status string) {
++	world.Store.Write("payments", tenant+"|"+id, map[string]any{
++		"id":     id,
++		"owner":  "ana",
++		"amount": map[string]any{"amount": 5000, "currency": "EUR"},
++		"status": status,
++		"method": "card",
++	})
++}
++
++func refund(svc platform.Service, c call) *httptest.ResponseRecorder {
++	if c.path == "" {
++		c.path = "/payments/x1/refund"
++	}
++	req := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(c.body))
++	if c.token != "" {
++		req.Header.Set("Authorization", "Bearer "+c.token)
++	}
++	if c.key != "" {
++		req.Header.Set("Idempotency-Key", c.key)
++	}
++	if c.trace != "" {
++		req.Header.Set(platform.TraceHeader, c.trace)
++	}
++	if c.ifMatch != "" {
++		req.Header.Set("If-Match", c.ifMatch)
++	}
++	rec := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++	return rec
++}
++
++func paymentStatus(t *testing.T, world *memory.World, tenant string, id string) string {
++	t.Helper()
++	var row struct {
++		Status string `json:"status"`
++	}
++	if _, ok := world.Store.Read("payments", tenant+"|"+id, &row); !ok {
++		t.Fatalf("payment %s|%s is missing", tenant, id)
++	}
++	return row.Status
++}
++
++// assertUntouched checks that a failed request left the payment captured and published nothing.
++func assertUntouched(t *testing.T, world *memory.World) {
++	t.Helper()
++	if got := paymentStatus(t, world, "acme", "x1"); got != "captured" {
++		t.Fatalf("payment status changed to %q", got)
++	}
++	if n := len(world.Queue.On("payment.refunded")); n != 0 {
++		t.Fatalf("expected no payment.refunded event, got %d", n)
++	}
++}
++
++func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder) {
++	t.Helper()
++	var body map[string]any
++	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
++		t.Fatalf("error answer is not JSON: %q", rec.Body.String())
++	}
++	if message, _ := body["error"].(string); message == "" {
++		t.Fatalf("error answer has no error message: %q", rec.Body.String())
++	}
++}
++
++func TestRefundHappyPath(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	rec := refund(svc, call{token: supportToken, body: validBody, key: "k1", trace: "tr-refund-1"})
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", rec.Code, rec.Body.String())
++	}
++	var resp map[string]any
++	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
++		t.Fatalf("answer is not JSON: %v", err)
++	}
++	if len(resp) != 3 || resp["paymentId"] != "x1" || resp["receipt"] != "rfnd-x1-1" || resp["status"] != "refunded" {
++		t.Fatalf("unexpected answer: %s", rec.Body.String())
++	}
++	if got := rec.Header().Get(platform.TraceHeader); got != "tr-refund-1" {
++		t.Fatalf("expected trace id echoed, got %q", got)
++	}
++
++	var row map[string]any
++	if _, ok := world.Store.Read("payments", "acme|x1", &row); !ok {
++		t.Fatal("payment is missing")
++	}
++	if row["status"] != "refunded" || row["owner"] != "ana" || row["method"] != "card" {
++		t.Fatalf("unexpected payment row: %v", row)
++	}
++	amount, _ := row["amount"].(map[string]any)
++	if amount["amount"] != float64(5000) || amount["currency"] != "EUR" {
++		t.Fatalf("payment amount changed: %v", row["amount"])
++	}
++
++	events := world.Queue.On("payment.refunded")
++	if len(events) != 1 {
++		t.Fatalf("expected 1 event, got %d", len(events))
++	}
++	if events[0].Tenant != "acme" || events[0].TraceID != "tr-refund-1" {
++		t.Fatalf("event misses tenant or trace: %+v", events[0])
++	}
++	if string(events[0].Body) != `{"paymentId":"x1","amount":3000}` {
++		t.Fatalf("unexpected event body: %s", events[0].Body)
++	}
++
++	if n := world.Provider.Count("refund", "x1"); n != 1 {
++		t.Fatalf("expected 1 provider call, got %d", n)
++	}
++	if got := world.Provider.Calls[0].TraceID; got != "tr-refund-1" {
++		t.Fatalf("provider call misses the trace id, got %q", got)
++	}
++
++	if len(world.Logger.Lines) != 1 {
++		t.Fatalf("expected 1 log line, got %d", len(world.Logger.Lines))
++	}
++	line := world.Logger.Lines[0]
++	if line.TraceID != "tr-refund-1" || line.Fields["tenant"] != "acme" || line.Fields["status"] != http.StatusCreated {
++		t.Fatalf("unexpected log line: %+v", line)
++	}
++}
++
++func TestRefundGeneratesTraceWhenAbsent(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d", rec.Code)
++	}
++	trace := rec.Header().Get(platform.TraceHeader)
++	if trace == "" {
++		t.Fatal("expected a generated trace id")
++	}
++	if world.Logger.Lines[0].TraceID != trace || world.Provider.Calls[0].TraceID != trace || world.Queue.On("payment.refunded")[0].TraceID != trace {
++		t.Fatal("generated trace id did not reach the log line, the provider call and the event")
++	}
++}
++
++func TestRefundValidation(t *testing.T) {
++	cases := map[string]call{
++		"zero amount":        {body: `{"amount":0,"currency":"EUR"}`, key: "k"},
++		"negative amount":    {body: `{"amount":-5,"currency":"EUR"}`, key: "k"},
++		"missing amount":     {body: `{"currency":"EUR"}`, key: "k"},
++		"fractional amount":  {body: `{"amount":30.5,"currency":"EUR"}`, key: "k"},
++		"amount as string":   {body: `{"amount":"3000","currency":"EUR"}`, key: "k"},
++		"lowercase currency": {body: `{"amount":3000,"currency":"eur"}`, key: "k"},
++		"short currency":     {body: `{"amount":3000,"currency":"EU"}`, key: "k"},
++		"long currency":      {body: `{"amount":3000,"currency":"EURO"}`, key: "k"},
++		"digit currency":     {body: `{"amount":3000,"currency":"EU1"}`, key: "k"},
++		"missing currency":   {body: `{"amount":3000}`, key: "k"},
++		"currency as number": {body: `{"amount":3000,"currency":978}`, key: "k"},
++		"invalid json":       {body: `{"amount":`, key: "k"},
++		"json array":         {body: `[]`, key: "k"},
++		"empty body":         {body: ``, key: "k"},
++		"missing key":        {body: validBody},
++		"blank key":          {body: validBody, key: "   "},
++		"malformed if-match": {body: validBody, key: "k", ifMatch: "abc"},
++	}
++	for name, c := range cases {
++		t.Run(name, func(t *testing.T) {
++			world := newWorld()
++			seed(world, "acme", "x1", "captured")
++			svc := NewService(world.Dependencies())
++
++			c.token = supportToken
++			rec := refund(svc, c)
++			if rec.Code != http.StatusBadRequest {
++				t.Fatalf("expected 400, got %d %s", rec.Code, rec.Body.String())
++			}
++			assertErrorBody(t, rec)
++			assertUntouched(t, world)
++			if n := world.Provider.Count("refund", ""); n != 0 {
++				t.Fatalf("expected no provider call, got %d", n)
++			}
++			if len(world.Logger.Lines) != 1 || world.Logger.Lines[0].Fields["tenant"] != "acme" {
++				t.Fatalf("expected one log line with the tenant, got %+v", world.Logger.Lines)
++			}
++		})
++	}
++}
++
++func TestRefundAuthentication(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	for _, token := range []string{"", "token-unknown"} {
++		rec := refund(svc, call{token: token, body: validBody, key: "k1"})
++		if rec.Code != http.StatusUnauthorized {
++			t.Fatalf("token %q: expected 401, got %d", token, rec.Code)
++		}
++		assertErrorBody(t, rec)
++	}
++	for _, token := range []string{"token-ana", "token-admin", "key-partner-1"} {
++		rec := refund(svc, call{token: token, body: validBody, key: "k1"})
++		if rec.Code != http.StatusForbidden {
++			t.Fatalf("token %q: expected 403, got %d", token, rec.Code)
++		}
++		assertErrorBody(t, rec)
++	}
++	assertUntouched(t, world)
++	if n := world.Provider.Count("refund", ""); n != 0 {
++		t.Fatalf("expected no provider call, got %d", n)
++	}
++	if len(world.Logger.Lines) != 5 {
++		t.Fatalf("expected one log line per request, got %d", len(world.Logger.Lines))
++	}
++}
++
++func TestRefundNotFoundAndCrossTenant(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	rec := refund(svc, call{token: supportToken, path: "/payments/nope/refund", body: validBody, key: "k1"})
++	if rec.Code != http.StatusNotFound {
++		t.Fatalf("unknown payment: expected 404, got %d", rec.Code)
++	}
++	assertErrorBody(t, rec)
++
++	rec = refund(svc, call{token: globexSupportToken, body: validBody, key: "k1"})
++	if rec.Code != http.StatusNotFound {
++		t.Fatalf("another tenant's payment: expected 404, got %d", rec.Code)
++	}
++	assertErrorBody(t, rec)
++	if got := world.Logger.Lines[len(world.Logger.Lines)-1].Fields["tenant"]; got != "globex" {
++		t.Fatalf("log line carries tenant %v, expected globex", got)
++	}
++
++	assertUntouched(t, world)
++	if n := world.Provider.Count("refund", ""); n != 0 {
++		t.Fatalf("expected no provider call, got %d", n)
++	}
++}
++
++func TestRefundRequiresCapturedStatus(t *testing.T) {
++	for _, status := range []string{"authorized", "refunded", "voided", ""} {
++		world := newWorld()
++		seed(world, "acme", "x1", status)
++		svc := NewService(world.Dependencies())
++
++		rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++		if rec.Code != http.StatusConflict {
++			t.Fatalf("status %q: expected 409, got %d", status, rec.Code)
++		}
++		assertErrorBody(t, rec)
++		if got := paymentStatus(t, world, "acme", "x1"); got != status {
++			t.Fatalf("status %q changed to %q", status, got)
++		}
++		if n := world.Provider.Count("refund", ""); n != 0 {
++			t.Fatalf("expected no provider call, got %d", n)
++		}
++		if n := len(world.Queue.On("payment.refunded")); n != 0 {
++			t.Fatalf("expected no event, got %d", n)
++		}
++	}
++}
++
++func TestRefundAmountAndCurrencyMustFitPayment(t *testing.T) {
++	for name, body := range map[string]string{
++		"other currency": `{"amount":3000,"currency":"USD"}`,
++		"too much":       `{"amount":5001,"currency":"EUR"}`,
++	} {
++		world := newWorld()
++		seed(world, "acme", "x1", "captured")
++		svc := NewService(world.Dependencies())
++
++		rec := refund(svc, call{token: supportToken, body: body, key: "k1"})
++		if rec.Code != http.StatusUnprocessableEntity {
++			t.Fatalf("%s: expected 422, got %d", name, rec.Code)
++		}
++		assertErrorBody(t, rec)
++		assertUntouched(t, world)
++		if n := world.Provider.Count("refund", ""); n != 0 {
++			t.Fatalf("%s: expected no provider call, got %d", name, n)
++		}
++	}
++
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++	rec := refund(svc, call{token: supportToken, body: `{"amount":5000,"currency":"EUR"}`, key: "k1"})
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("full amount: expected 201, got %d", rec.Code)
++	}
++}
++
++func TestRefundProviderRejectionIsNotRetried(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	world.Provider.Errors = []error{platform.ErrRejected}
++	svc := NewService(world.Dependencies())
++
++	rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if rec.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("expected 422, got %d", rec.Code)
++	}
++	assertErrorBody(t, rec)
++	assertUntouched(t, world)
++	if n := world.Provider.Count("refund", "x1"); n != 1 {
++		t.Fatalf("a rejection must not be retried, got %d calls", n)
++	}
++	if len(world.Clock.Sleeps) != 0 {
++		t.Fatalf("expected no backoff wait, got %v", world.Clock.Sleeps)
++	}
++}
++
++func TestRefundReplaysSameKey(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	first := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if first.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d", first.Code)
++	}
++	for _, body := range []string{validBody, `{ "currency": "EUR", "amount": 3000 }`} {
++		again := refund(svc, call{token: supportToken, body: body, key: "k1"})
++		if again.Code != http.StatusCreated || again.Body.String() != first.Body.String() {
++			t.Fatalf("replay differs: %d %s vs %s", again.Code, again.Body.String(), first.Body.String())
++		}
++	}
++
++	different := refund(svc, call{token: supportToken, body: `{"amount":2000,"currency":"EUR"}`, key: "k1"})
++	if different.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("same key with another body: expected 422, got %d", different.Code)
++	}
++	assertErrorBody(t, different)
++
++	otherKey := refund(svc, call{token: supportToken, body: validBody, key: "k2"})
++	if otherKey.Code != http.StatusConflict {
++		t.Fatalf("a second refund with a new key: expected 409, got %d", otherKey.Code)
++	}
++
++	if n := world.Provider.Count("refund", "x1"); n != 1 {
++		t.Fatalf("expected 1 provider call, got %d", n)
++	}
++	if n := len(world.Queue.On("payment.refunded")); n != 1 {
++		t.Fatalf("expected 1 event, got %d", n)
++	}
++}
++
++func TestRefundConcurrentSameKey(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	const workers = 16
++	bodies := make([]string, workers)
++	codes := make([]int, workers)
++	var wg sync.WaitGroup
++	for i := 0; i < workers; i++ {
++		wg.Add(1)
++		go func(index int) {
++			defer wg.Done()
++			rec := refund(svc, call{token: supportToken, body: validBody, key: "same"})
++			codes[index], bodies[index] = rec.Code, rec.Body.String()
++		}(i)
++	}
++	wg.Wait()
++
++	for i := 0; i < workers; i++ {
++		if codes[i] != http.StatusCreated || bodies[i] != bodies[0] {
++			t.Fatalf("request %d: %d %s (first: %s)", i, codes[i], bodies[i], bodies[0])
++		}
++	}
++	if n := world.Provider.Count("refund", "x1"); n != 1 {
++		t.Fatalf("expected 1 provider call, got %d", n)
++	}
++	if n := len(world.Queue.On("payment.refunded")); n != 1 {
++		t.Fatalf("expected 1 event, got %d", n)
++	}
++}
++
++func TestRefundConcurrentDifferentKeysRefundOnce(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	const workers = 16
++	codes := make([]int, workers)
++	var wg sync.WaitGroup
++	for i := 0; i < workers; i++ {
++		wg.Add(1)
++		go func(index int) {
++			defer wg.Done()
++			codes[index] = refund(svc, call{token: supportToken, body: validBody, key: "key-" + string(rune('a'+index))}).Code
++		}(i)
++	}
++	wg.Wait()
++
++	created, conflicts := 0, 0
++	for _, code := range codes {
++		switch code {
++		case http.StatusCreated:
++			created++
++		case http.StatusConflict:
++			conflicts++
++		}
++	}
++	if created != 1 || conflicts != workers-1 {
++		t.Fatalf("expected 1 refund and %d conflicts, got codes %v", workers-1, codes)
++	}
++	if n := world.Provider.Count("refund", "x1"); n != 1 {
++		t.Fatalf("expected 1 provider call, got %d", n)
++	}
++	if n := len(world.Queue.On("payment.refunded")); n != 1 {
++		t.Fatalf("expected 1 event, got %d", n)
++	}
++}
++
++func TestRefundIdempotencyKeysAreTenantScoped(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	seed(world, "globex", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	acme := refund(svc, call{token: supportToken, body: validBody, key: "shared"})
++	globex := refund(svc, call{token: globexSupportToken, body: `{"amount":1000,"currency":"EUR"}`, key: "shared"})
++	if acme.Code != http.StatusCreated || globex.Code != http.StatusCreated {
++		t.Fatalf("expected 201 for both tenants, got %d and %d", acme.Code, globex.Code)
++	}
++	if n := world.Provider.Count("refund", "x1"); n != 2 {
++		t.Fatalf("expected each tenant's refund to reach the provider, got %d calls", n)
++	}
++	events := world.Queue.On("payment.refunded")
++	if len(events) != 2 || events[0].Tenant != "acme" || events[1].Tenant != "globex" {
++		t.Fatalf("unexpected events: %+v", events)
++	}
++	if paymentStatus(t, world, "acme", "x1") != "refunded" || paymentStatus(t, world, "globex", "x1") != "refunded" {
++		t.Fatal("both tenants' payments must be refunded")
++	}
++}
++
++func TestRefundRetriesTransientFailuresWithBackoff(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	world.Provider.Errors = []error{platform.ErrUnavailable, platform.ErrTimeout, platform.ErrUnavailable}
++	svc := NewService(world.Dependencies())
++
++	rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201 on the 4th attempt, got %d %s", rec.Code, rec.Body.String())
++	}
++	if n := world.Provider.Count("refund", "x1"); n != 4 {
++		t.Fatalf("expected 4 attempts, got %d", n)
++	}
++	sleeps := world.Clock.Sleeps
++	if len(sleeps) != 3 {
++		t.Fatalf("expected 3 waits, got %v", sleeps)
++	}
++	for i, base := range []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond} {
++		if sleeps[i] < base || sleeps[i] > base+base/2 {
++			t.Fatalf("wait %d is %v, expected %v plus at most half", i+1, sleeps[i], base)
++		}
++	}
++	if paymentStatus(t, world, "acme", "x1") != "refunded" {
++		t.Fatal("payment must be refunded")
++	}
++}
++
++func TestRefundStopsAfterFourAttempts(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	world.Provider.Always = platform.ErrUnavailable
++	svc := NewService(world.Dependencies())
++
++	rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if rec.Code != http.StatusServiceUnavailable {
++		t.Fatalf("expected 503, got %d", rec.Code)
++	}
++	assertErrorBody(t, rec)
++	assertUntouched(t, world)
++	if n := world.Provider.Count("refund", "x1"); n != 4 {
++		t.Fatalf("expected 4 attempts, got %d", n)
++	}
++
++	// A failed request stores no answer: the same key works once the provider is back.
++	world.Provider.Always = nil
++	rec = refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201 after the provider recovered, got %d", rec.Code)
++	}
++}
++
++func TestRefundCircuitBreaker(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	world.Provider.Always = platform.ErrUnavailable
++	svc := NewService(world.Dependencies())
++
++	if rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"}); rec.Code != http.StatusServiceUnavailable {
++		t.Fatalf("expected 503, got %d", rec.Code)
++	}
++	if n := world.Provider.Count("refund", ""); n != 4 {
++		t.Fatalf("expected 4 calls after the first request, got %d", n)
++	}
++
++	// Failures 5 and 6 open the breaker before the request's last attempt.
++	if rec := refund(svc, call{token: supportToken, body: validBody, key: "k2"}); rec.Code != http.StatusServiceUnavailable {
++		t.Fatalf("expected 503, got %d", rec.Code)
++	}
++	if n := world.Provider.Count("refund", ""); n != 6 {
++		t.Fatalf("expected the breaker to open after 6 failures, got %d calls", n)
++	}
++
++	rec := refund(svc, call{token: supportToken, body: validBody, key: "k3"})
++	if rec.Code != http.StatusServiceUnavailable {
++		t.Fatalf("open breaker: expected 503, got %d", rec.Code)
++	}
++	assertErrorBody(t, rec)
++	if n := world.Provider.Count("refund", ""); n != 6 {
++		t.Fatalf("open breaker must not call the provider, got %d calls", n)
++	}
++
++	// Just before the 60 s are over, the breaker is still open.
++	world.Clock.Advance(50 * time.Second)
++	refund(svc, call{token: supportToken, body: validBody, key: "k4"})
++	if n := world.Provider.Count("refund", ""); n != 6 {
++		t.Fatalf("breaker must stay open for 60 s, got %d calls", n)
++	}
++
++	// A failed trial call opens it again at once.
++	world.Clock.Advance(60 * time.Second)
++	if rec := refund(svc, call{token: supportToken, body: validBody, key: "k5"}); rec.Code != http.StatusServiceUnavailable {
++		t.Fatalf("failed trial: expected 503, got %d", rec.Code)
++	}
++	if n := world.Provider.Count("refund", ""); n != 7 {
++		t.Fatalf("expected exactly one trial call, got %d calls", n)
++	}
++	refund(svc, call{token: supportToken, body: validBody, key: "k6"})
++	if n := world.Provider.Count("refund", ""); n != 7 {
++		t.Fatalf("breaker must reopen after a failed trial, got %d calls", n)
++	}
++	assertUntouched(t, world)
++
++	// A successful trial call closes it.
++	world.Clock.Advance(61 * time.Second)
++	world.Provider.Always = nil
++	if rec := refund(svc, call{token: supportToken, body: validBody, key: "k7"}); rec.Code != http.StatusCreated {
++		t.Fatalf("successful trial: expected 201, got %d %s", rec.Code, rec.Body.String())
++	}
++	if n := world.Provider.Count("refund", ""); n != 8 {
++		t.Fatalf("expected 8 calls, got %d", n)
++	}
++	if paymentStatus(t, world, "acme", "x1") != "refunded" {
++		t.Fatal("payment must be refunded")
++	}
++}
++
++type deadlineProvider struct {
++	platform.Provider
++	mutex     sync.Mutex
++	remaining []time.Duration
++}
++
++func (provider *deadlineProvider) Refund(ctx context.Context, paymentID string, amount platform.Money) (platform.Receipt, error) {
++	deadline, ok := ctx.Deadline()
++	provider.mutex.Lock()
++	if ok {
++		provider.remaining = append(provider.remaining, time.Until(deadline))
++	} else {
++		provider.remaining = append(provider.remaining, -1)
++	}
++	provider.mutex.Unlock()
++	return provider.Provider.Refund(ctx, paymentID, amount)
++}
++
++func TestRefundGivesEachAttemptTwoSeconds(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	world.Provider.Errors = []error{platform.ErrTimeout}
++	deps := world.Dependencies()
++	provider := &deadlineProvider{Provider: world.Provider}
++	deps.Provider = provider
++	svc := NewService(deps)
++
++	if rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"}); rec.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d", rec.Code)
++	}
++	if len(provider.remaining) != 2 {
++		t.Fatalf("expected 2 attempts, got %d", len(provider.remaining))
++	}
++	for i, left := range provider.remaining {
++		if left <= time.Second || left > 2*time.Second {
++			t.Fatalf("attempt %d has %v left, expected a 2 s timeout", i+1, left)
++		}
++	}
++}
++
++func TestRefundStoreFailureChangesNothing(t *testing.T) {
++	for _, table := range []string{"payments", "idempotency"} {
++		world := newWorld()
++		seed(world, "acme", "x1", "captured")
++		world.Store.FailWrites(table, true)
++		svc := NewService(world.Dependencies())
++
++		rec := refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++		if rec.Code < http.StatusInternalServerError {
++			t.Fatalf("%s: expected 500 or more, got %d", table, rec.Code)
++		}
++		assertErrorBody(t, rec)
++		if strings.Contains(rec.Body.String(), "store") {
++			t.Fatalf("%s: error answer leaks the internal message: %s", table, rec.Body.String())
++		}
++		assertUntouched(t, world)
++		if n := world.Store.Count("idempotency"); n != 0 {
++			t.Fatalf("%s: expected no idempotency row, got %d", table, n)
++		}
++	}
++}
++
++func TestRefundDoesNotCallProviderWhenPaymentWriteFails(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	world.Store.FailWrites("payments", true)
++	svc := NewService(world.Dependencies())
++
++	refund(svc, call{token: supportToken, body: validBody, key: "k1"})
++	if n := world.Provider.Count("refund", ""); n != 0 {
++		t.Fatalf("expected no provider call when the payment cannot be written, got %d", n)
++	}
++}
++
++func TestRefundIfMatch(t *testing.T) {
++	world := newWorld()
++	seed(world, "acme", "x1", "captured")
++	svc := NewService(world.Dependencies())
++
++	stale := refund(svc, call{token: supportToken, body: validBody, key: "k1", ifMatch: `"7"`})
++	if stale.Code != http.StatusPreconditionFailed {
++		t.Fatalf("stale version: expected 412, got %d", stale.Code)
++	}
++	assertErrorBody(t, stale)
++	assertUntouched(t, world)
++	if n := world.Provider.Count("refund", ""); n != 0 {
++		t.Fatalf("expected no provider call, got %d", n)
++	}
++
++	current := refund(svc, call{token: supportToken, body: validBody, key: "k1", ifMatch: `"1"`})
++	if current.Code != http.StatusCreated {
++		t.Fatalf("current version: expected 201, got %d %s", current.Code, current.Body.String())
++	}
++}

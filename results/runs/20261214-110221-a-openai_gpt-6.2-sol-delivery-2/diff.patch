@@ -1,0 +1,294 @@
+diff --git a/arms/a/features/credit-store-balance/credit.go b/arms/a/features/credit-store-balance/credit.go
+new file mode 100644
+index 0000000..8de565d
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/credit.go
+@@ -0,0 +1,73 @@
++package creditstorebalance
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"strconv"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	topic        = "refund.issued"
++	consumerName = "credit_store_balance"
++	balances     = "balances"
++	maxAttempts  = 5
++)
++
++type refundEvent struct {
++	EventID  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int64  `json:"amount"`
++}
++
++type balanceRow struct {
++	Customer string `json:"customer"`
++	Balance  int64  `json:"balance"`
++}
++
++// NewService consumes refunds issued as store credit.
++func NewService(deps platform.Dependencies) platform.Service {
++	return platform.Service{
++		Consumers: map[string]platform.Handler{
++			topic: func(ctx context.Context, msg platform.Message) error {
++				var evt refundEvent
++				if err := json.Unmarshal(msg.Body, &evt); err != nil {
++					return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed refund event")
++				}
++				if evt.EventID == "" || evt.Customer == "" || evt.Amount < 1 || evt.Amount > 10000 {
++					return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid refund event")
++				}
++
++				// Quote the opaque sender ID so the kit's trimming cannot merge distinct IDs.
++				eventKey := strconv.Quote(evt.EventID)
++				return consumer.ProcessOnce(ctx, deps, consumerName, msg, eventKey, maxAttempts,
++					func(err error) bool { return errors.Is(err, platform.ErrRejected) },
++					func(_ context.Context, tx platform.Tx) error {
++						return credit(tx, evt)
++					},
++				)
++			},
++		},
++	}
++}
++
++func credit(tx platform.Tx, evt refundEvent) error {
++	// Distinct events can credit the same customer concurrently.
++	if err := tx.Lock(balances, evt.Customer); err != nil {
++		return err
++	}
++	var row balanceRow
++	expected, err := tx.Get(balances, evt.Customer, &row)
++	if errors.Is(err, platform.ErrNotFound) {
++		expected = platform.Absent
++	} else if err != nil {
++		return err
++	}
++	row.Customer = evt.Customer
++	row.Balance += evt.Amount
++	_, err = tx.Put(balances, evt.Customer, row, expected)
++	return err
++}
+diff --git a/arms/a/features/credit-store-balance/credit_test.go b/arms/a/features/credit-store-balance/credit_test.go
+new file mode 100644
+index 0000000..1ce6d7e
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/credit_test.go
+@@ -0,0 +1,209 @@
++package creditstorebalance
++
++import (
++	"fmt"
++	"strings"
++	"sync"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func refundMessage(id, tenant, eventID, customer string, amount int64) platform.Message {
++	return platform.Message{
++		ID: id, Topic: "refund.issued", Tenant: tenant, TraceID: "trace-" + id, Attempt: 1,
++		Body: []byte(fmt.Sprintf(`{"eventId":%q,"customer":%q,"amount":%d}`, eventID, customer, amount)),
++	}
++}
++
++func assertBalance(t *testing.T, world *memory.World, tenant, customer string, want int64) {
++	t.Helper()
++	var row balanceRow
++	if _, ok := world.Store.Read("balances", tenant+"|"+customer, &row); !ok || row != (balanceRow{Customer: customer, Balance: want}) {
++		t.Fatalf("balance for %s/%s = %+v (exists: %v), want %d", tenant, customer, row, ok, want)
++	}
++}
++
++func assertDeliveryLog(t *testing.T, line memory.Line, msg platform.Message, outcome string) {
++	t.Helper()
++	if line.TraceID == "" || (msg.TraceID != "" && line.TraceID != msg.TraceID) ||
++		line.Fields["tenant"] != msg.Tenant || line.Fields["outcome"] != outcome {
++		t.Fatalf("log = %+v, want trace %q, tenant %q, outcome %q", line, msg.TraceID, msg.Tenant, outcome)
++	}
++}
++
++func TestCreditCreatesAndUpdatesTenantBalance(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers["refund.issued"]
++	if handle == nil {
++		t.Fatal("no consumer for refund.issued")
++	}
++
++	first := refundMessage("m1", "acme", "e1", "k1", 1)
++	deliveries := []struct {
++		msg     platform.Message
++		outcome string
++	}{
++		{first, "processed"},
++		{first, "duplicate"},
++		{refundMessage("m2", "acme", "e1", "k1", 120), "duplicate"},
++		{refundMessage("m3", "acme", "e2", "k1", 10000), "processed"},
++		{refundMessage("m4", "globex", "e1", "k1", 50), "processed"},
++		{refundMessage("m5", "acme", " e1", "k1", 2), "processed"},
++	}
++	for i, delivery := range deliveries {
++		if err := handle(t.Context(), delivery.msg); err != nil {
++			t.Fatalf("delivery %d: %v", i, err)
++		}
++		if len(world.Logger.Lines) != i+1 {
++			t.Fatalf("delivery %d did not emit exactly one log", i)
++		}
++		assertDeliveryLog(t, world.Logger.Lines[i], delivery.msg, delivery.outcome)
++		if i == 0 {
++			assertBalance(t, world, "acme", "k1", 1)
++		}
++	}
++
++	assertBalance(t, world, "acme", "k1", 10003)
++	assertBalance(t, world, "globex", "k1", 50)
++	if len(world.Queue.Dead) != 0 {
++		t.Fatalf("valid deliveries dead-lettered: %+v", world.Queue.Dead)
++	}
++}
++
++func TestInvalidRefundsDeadLetterImmediately(t *testing.T) {
++	for _, tt := range []struct {
++		name string
++		body string
++	}{
++		{"missing tenant", `{"eventId":"e1","customer":"k1","amount":120}`},
++		{"malformed JSON", `{"eventId":`},
++		{"trailing JSON", `{"eventId":"e1","customer":"k1","amount":120} {}`},
++		{"null", `null`},
++		{"missing event ID", `{"customer":"k1","amount":120}`},
++		{"empty customer", `{"eventId":"e1","customer":"","amount":120}`},
++		{"missing amount", `{"eventId":"e1","customer":"k1"}`},
++		{"fractional amount", `{"eventId":"e1","customer":"k1","amount":1.5}`},
++		{"string amount", `{"eventId":"e1","customer":"k1","amount":"120"}`},
++		{"zero amount", `{"eventId":"e1","customer":"k1","amount":0}`},
++		{"negative amount", `{"eventId":"e1","customer":"k1","amount":-1}`},
++		{"large amount", `{"eventId":"e1","customer":"k1","amount":10001}`},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			world := memory.NewWorld()
++			handle := NewService(world.Dependencies()).Consumers["refund.issued"]
++			msg := platform.Message{ID: "bad", Tenant: "acme", Attempt: 1, Body: []byte(tt.body)}
++			if tt.name == "missing tenant" {
++				msg.Tenant = ""
++			}
++			if err := handle(t.Context(), msg); err != nil {
++				t.Fatalf("invalid message not acknowledged: %v", err)
++			}
++			if len(world.Queue.Dead) != 1 || len(world.Logger.Lines) != 1 || world.Store.Count("balances") != 0 {
++				t.Fatal("want one dead letter, one log, and no balances")
++			}
++			dead := world.Queue.Dead[0]
++			line := world.Logger.Lines[0]
++			assertDeliveryLog(t, line, msg, "dead_lettered")
++			if dead.Reason == "" || dead.Message.ID != msg.ID || dead.Message.Tenant != msg.Tenant || dead.Message.TraceID != line.TraceID {
++				t.Fatalf("unexpected dead letter: %+v", dead)
++			}
++		})
++	}
++}
++
++func TestCreditConcurrentDeliveries(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers["refund.issued"]
++	const events, copies = 16, 4
++	start := make(chan struct{})
++	var wg sync.WaitGroup
++	for i := 0; i < events; i++ {
++		for j := 0; j < copies; j++ {
++			msg := refundMessage(fmt.Sprintf("m%d-%d", i, j), "acme", fmt.Sprintf("e%d", i), "k1", 120)
++			wg.Go(func() {
++				<-start
++				if err := handle(t.Context(), msg); err != nil {
++					t.Errorf("delivery %s: %v", msg.ID, err)
++				}
++			})
++		}
++	}
++	close(start)
++	wg.Wait()
++
++	assertBalance(t, world, "acme", "k1", events*120)
++	if len(world.Logger.Lines) != events*copies || len(world.Queue.Dead) != 0 {
++		t.Fatalf("got %d logs and %d dead letters", len(world.Logger.Lines), len(world.Queue.Dead))
++	}
++}
++
++func TestCreditRollsBackWhenDedupWriteFails(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers["refund.issued"]
++	msg := refundMessage("m1", "acme", "e1", "k1", 120)
++
++	dedupTable := "processed_" + consumerName
++	world.Store.FailWrites(dedupTable, true)
++	if err := handle(t.Context(), msg); err == nil {
++		t.Fatal("want redelivery after failed dedup write")
++	}
++	if world.Store.Count("balances") != 0 || world.Store.Count(dedupTable) != 0 || len(world.Queue.Published) != 0 {
++		t.Fatal("failed transaction left a partial change")
++	}
++
++	world.Store.FailWrites(dedupTable, false)
++	msg.Attempt++
++	for i := 0; i < 2; i++ {
++		if err := handle(t.Context(), msg); err != nil {
++			t.Fatalf("delivery after recovery: %v", err)
++		}
++	}
++	assertBalance(t, world, "acme", "k1", 120)
++	if len(world.Queue.Dead) != 0 || len(world.Logger.Lines) != 3 {
++		t.Fatal("want no dead letters and one log per delivery")
++	}
++	for i, outcome := range []string{"retry", "processed", "duplicate"} {
++		assertDeliveryLog(t, world.Logger.Lines[i], msg, outcome)
++	}
++}
++
++func TestCreditDeadLettersOnFifthFailedDelivery(t *testing.T) {
++	world := memory.NewWorld()
++	handle := NewService(world.Dependencies()).Consumers["refund.issued"]
++	world.Store.FailWrites("balances", true)
++	msg := refundMessage("m1", "acme", "e1", "k1", 120)
++
++	for attempt := 1; attempt <= 5; attempt++ {
++		msg.Attempt = attempt
++		err := handle(t.Context(), msg)
++		if len(world.Logger.Lines) != attempt {
++			t.Fatalf("attempt %d did not emit exactly one log", attempt)
++		}
++		if attempt < 5 {
++			if err == nil || len(world.Queue.Dead) != 0 {
++				t.Fatalf("attempt %d should request redelivery without dead-lettering", attempt)
++			}
++			assertDeliveryLog(t, world.Logger.Lines[attempt-1], msg, "retry")
++		} else {
++			if err != nil || len(world.Queue.Dead) != 1 {
++				t.Fatal("fifth failure should dead-letter and acknowledge the message")
++			}
++			assertDeliveryLog(t, world.Logger.Lines[attempt-1], msg, "dead_lettered")
++		}
++	}
++	dead := world.Queue.Dead[0]
++	if dead.Message.Attempt != 5 || dead.Message.TraceID != msg.TraceID || dead.Message.Tenant != msg.Tenant ||
++		dead.Reason == "" || strings.Contains(dead.Reason, memory.ErrWriteFailed.Error()) {
++		t.Fatalf("unexpected dead letter: %+v", dead)
++	}
++	if world.Store.Count("balances") != 0 {
++		t.Fatal("failed deliveries changed balances")
++	}
++	world.Store.FailWrites("balances", false)
++	if err := handle(t.Context(), refundMessage("m2", "acme", "e2", "k1", 50)); err != nil {
++		t.Fatalf("later delivery: %v", err)
++	}
++	assertBalance(t, world, "acme", "k1", 50)
++}

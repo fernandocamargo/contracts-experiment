@@ -1,0 +1,126 @@
+diff --git a/checkout/arms/b/features/shipment-history-read/contracts.go b/checkout/arms/b/features/shipment-history-read/contracts.go
+index 6ac84d5..1506f28 100644
+--- a/checkout/arms/b/features/shipment-history-read/contracts.go
++++ b/checkout/arms/b/features/shipment-history-read/contracts.go
+@@ -1,5 +1,3 @@
+-// Package shipmenthistoryread holds the decisions of the feature shipment-history-read. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistoryread
+ 
+ import (
+@@ -10,14 +8,19 @@ import (
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++type Input struct {
++	Shipment string "json:\"\\\"-\\\"\" path:\"\\\"id\\\"\""
++}
+ 
+-// Output is the answer.
+-type Output struct{}
++type Output struct {
++	Entries []string "json:\"\\\"entries\\\"\""
++}
+ 
+-// Resource is the stored view shipment-histories the request acts on.
+-type Resource struct{}
++type Resource struct {
++	ShipmentID string   "json:\"\\\"shipmentId\\\"\""
++	Customer   string   "json:\"\\\"customer\\\"\""
++	Entries    []string "json:\"\\\"entries\\\"\""
++}
+ 
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
+@@ -26,10 +29,18 @@ func Validate(input Input) error {
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
+-	return nil
++	if caller.Has("support") || caller.UserID == resource.Customer {
++		return nil
++	}
++	return factory.Forbidden("only the customer or support may see this shipment's history")
+ }
+ 
+ // Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	return Output{Entries: resource.Entries}, nil
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	return errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)
+ }
+diff --git a/checkout/arms/b/features/shipment-history/contracts.go b/checkout/arms/b/features/shipment-history/contracts.go
+index 676a28f..e57953e 100644
+--- a/checkout/arms/b/features/shipment-history/contracts.go
++++ b/checkout/arms/b/features/shipment-history/contracts.go
+@@ -1,21 +1,55 @@
+-// Package shipmenthistory holds the decisions of the feature shipment-history. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package shipmenthistory
+ 
+-import ()
+-
+-// Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	ShipmentID string "json:\"shipmentId\""
++	Customer   string "json:\"customer\""
++	Sequence   int64  "json:\"sequence\""
++	Location   string "json:\"location\""
++}
+ 
+-// View is the read model of one key.
+-type View struct{}
++type View struct {
++	ShipmentID string   "json:\"shipmentId\""
++	Customer   string   "json:\"customer\""
++	Entries    []string "json:\"entries\""
++}
+ 
+ // Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
+ func Order(event Event) (string, int64) {
+-	return "", 0
++	if event.ShipmentID == "" || event.Sequence < 1 {
++		return "", 0
++	}
++	return event.ShipmentID, event.Sequence
+ }
+ 
+ // Project returns the view after one event. The build applies each event once, in order of its sequence.
+ func Project(view View, event Event) (View, error) {
++	view.ShipmentID = event.ShipmentID
++	view.Customer = event.Customer
++
++	insertPos := -1
++	for i, entry := range view.Entries {
++		if entry == event.Location {
++
++			return view, nil
++		}
++		if i+1 < len(view.Entries) && view.Entries[i+1] > event.Location {
++			insertPos = i + 1
++			break
++		}
++	}
++
++	if insertPos == -1 {
++		view.Entries = append(view.Entries, event.Location)
++	} else {
++
++		view.Entries = append(view.Entries[:insertPos], append([]string{event.Location}, view.Entries[insertPos:]...)...)
++	}
++
+ 	return view, nil
+ }
++
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.
++func Poison(err error) bool {
++
++	return false
++}

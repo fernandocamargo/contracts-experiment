@@ -1,0 +1,7 @@
+{"ImportPath":"github.com/gorilla/mux","Action":"build-output","Output":"# github.com/fernandocamargo/contracts-experiment/checkout/zzcheck\n"}
+{"ImportPath":"github.com/gorilla/mux","Action":"build-output","Output":"arms/a/features/send-replacement/handler.go:10:2: no required module provides package github.com/gorilla/mux; to add it:\n"}
+{"ImportPath":"github.com/gorilla/mux","Action":"build-output","Output":"\tgo get github.com/gorilla/mux\n"}
+{"ImportPath":"github.com/gorilla/mux","Action":"build-fail"}
+{"Time":"2026-12-13T22:07:48.989329699Z","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-13T22:07:48.989418826Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck [setup failed]\n","OutputType":"frame"}
+{"Time":"2026-12-13T22:07:48.989440726Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0,"FailedBuild":"github.com/gorilla/mux"}

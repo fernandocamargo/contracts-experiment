@@ -1,0 +1,12 @@
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement
+checkout/arms/b/features/send-replacement/contracts.go:27:13: input.SKU undefined (type Input has no field or method SKU)
+checkout/arms/b/features/send-replacement/contracts.go:29:13: input.Quantity undefined (type Input has no field or method Quantity)
+checkout/arms/b/features/send-replacement/contracts.go:31:13: input.Address undefined (type Input has no field or method Address)
+checkout/arms/b/features/send-replacement/contracts.go:46:15: unknown field Customer in struct literal of type State
+checkout/arms/b/features/send-replacement/contracts.go:46:40: unknown field SKU in struct literal of type State
+checkout/arms/b/features/send-replacement/contracts.go:46:51: input.SKU undefined (type Input has no field or method SKU)
+checkout/arms/b/features/send-replacement/contracts.go:46:56: unknown field Quantity in struct literal of type State
+checkout/arms/b/features/send-replacement/contracts.go:46:72: input.Quantity undefined (type Input has no field or method Quantity)
+checkout/arms/b/features/send-replacement/contracts.go:46:82: unknown field Address in struct literal of type State
+checkout/arms/b/features/send-replacement/contracts.go:46:97: input.Address undefined (type Input has no field or method Address)
+checkout/arms/b/features/send-replacement/contracts.go:46:82: too many errors

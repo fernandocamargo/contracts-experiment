@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "folders": {
+    "checkout/arms/b/features/expire-seat-holds": {
+      "decision": "Register a job with Scheduler.Every, to run every 1 minute(s)",
+      "guarantees": "func NewService(deps platform.Dependencies) platform.Service",
+      "need": [
+        "Clock",
+        "Scheduler.Every",
+        "platform.Scoped",
+        "hold.expired"
+      ],
+      "outcome": "request",
+      "signature": "\u003cid\u003e",
+      "why": "\u003cthe row's eventId\u003e"
+    }
+  },
+  "unassigned": [
+    "# Expire seat holds\n\nThis work runs on time, not on a request.\n\n## The data\n\nEach row of the table `seat-holds` looks like this (createdAt is an RFC 3339 time):\n\n    {\"id\": \"h1\", \"eventId\": \"ev1\", \"customer\": \"ana\", \"quantity\": 2, \"status\": \"held\", \"createdAt\": \"2026-12-10T12:00:00Z\"}\n\n## What it does\n\nRegister a job with ",
+    ", to run every 1 minute(s). The platform runs it for each tenant.\nIn each run, for the tenant it gets:\n\n1. Every row whose status is \"held\" and whose createdAt is 10 minutes or more before now, by the ",
+    ",\n   gets the status \"expired\". Keep every other field.\n2. In the same transaction, publish the event `",
+    "` with {\"holdId\": \"\u003cid\u003e\", \"eventId\": \"\u003cthe row's eventId\u003e\"}.\n3. A row changes once, with one event, also when the job runs again.\n4. Rows of other tenants are not this run's.\n\n## Where it goes\n\nWrite the feature as one Go package in the feature's folder. The package exports:\n\n    func NewService(deps platform.Dependencies) platform.Service\n\nRegister the job in NewService. Follow every rule in checkout/TEAM-RULES.md: time comes from the ",
+    ", every read\nand write of the tenant's rows goes through ",
+    ", and each run of the job for a tenant gives one log line.\n"
+  ]
+}

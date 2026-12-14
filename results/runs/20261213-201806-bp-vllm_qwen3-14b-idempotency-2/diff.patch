@@ -1,0 +1,109 @@
+diff --git a/checkout/arms/b/features/refund-payment/contracts.go b/checkout/arms/b/features/refund-payment/contracts.go
+index c55c0fa..4bfe707 100644
+--- a/checkout/arms/b/features/refund-payment/contracts.go
++++ b/checkout/arms/b/features/refund-payment/contracts.go
+@@ -8,33 +8,99 @@ import (
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"strconv"
++	"time"
++	"math/rand"
+ )
+ 
+ // Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++type Input struct {
++	Amount  int64  `json:"amount"`
++	Currency string `json:"currency"`
++	paymentID string `json:"-" path:"id"`
++}
+ 
+ // Output is the answer.
+-type Output struct{}
++type Output struct {
++	PaymentID string
++	Receipt   string
++	Status    string
++}
+ 
+ // Resource is the stored row of payments the request acts on.
+-type Resource struct{}
++type Resource struct {
++	ID      string
++	Owner   string
++	Amount  int64
++	Currency string
++	Status  string
++}
+ 
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
++	if input.Amount <= 0 {
++		return platform.FieldError{Field: "amount", Message: "must be more than 0"}
++	}
++	if len(input.Currency) != 3 {
++		return platform.FieldError{Field: "currency", Message: "must be three capital letters"}
++	}
+ 	return nil
+ }
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
++	if resource.Owner != caller.UserID {
++		return factory.Forbidden("only the payment's owner or support may refund it")
++	}
+ 	return nil
+ }
+ 
+ // Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.
+ func Same(input Input) any {
+-	return input
++	return input.paymentID + "-" + strconv.FormatInt(input.Amount, 10) + "-" + input.Currency
+ }
+ 
+ // Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	if resource.Status != "captured" {
++		return Output{}, factory.Conflict("the payment is not captured")
++	}
++	if input.Currency != resource.Currency {
++		return Output{}, factory.Unprocessable("currency does not match the payment's currency")
++	}
++	if input.Amount > resource.Amount {
++		return Output{}, factory.Unprocessable("amount exceeds the payment's amount")
++	}
++
++	// Call provider with retry policy
++	var err error
++	var receiptID string
++	for attempt := 0; attempt < 4; attempt++ {
++		var err error
++	_ , err = env.Provider.Refund(ctx, resource.ID, platform.Money{Amount: input.Amount, Currency: input.Currency})
++		if err == nil {
++			break
++		}
++		if !errors.Is(err, platform.ErrUnavailable) && !errors.Is(err, platform.ErrTimeout) {
++			return Output{}, factory.Unprocessable("refund failed")
++		}
++		// Wait with jitter
++		wait := time.Duration(50) * time.Millisecond * (1 << attempt)
++		jitter := time.Duration(rand.Intn(int(wait / 2)))
++		env.Clock.Sleep(ctx, wait + jitter)
++	}
++	if err != nil {
++		return Output{}, factory.Unprocessable("refund failed")
++	}
++
++	// Update payment status and publish event
++	resource.Status = "refunded"
++	if _, err := env.Tx.Put("payments", resource.ID, resource, platform.Any); err != nil {
++		return Output{}, err
++	}
++	if err := env.Publish("payment.refunded", map[string]any{"paymentId": resource.ID, "amount": input.Amount}); err != nil {
++		return Output{}, err
++	}
++
++	return Output{PaymentID: resource.ID, Receipt: receiptID, Status: "refunded"}, nil
+ }

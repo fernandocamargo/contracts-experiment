@@ -1,0 +1,57 @@
+[
+  {
+    "folder": "checkout/arms/b/features/credit-store-balance",
+    "kind": "consumer",
+    "feature": {
+      "attempts": 5,
+      "kind": "consumer",
+      "topic": "refund.issued"
+    },
+    "types": [
+      {
+        "name": "Event",
+        "comment": "Event is the body of one message."
+      }
+    ],
+    "slots": [
+      {
+        "name": "Identify",
+        "signature": "func Identify(event Event) string",
+        "comment": "Identify returns the id that recognises a message delivered again, so each message is handled once.",
+        "optional": false
+      },
+      {
+        "name": "Handle",
+        "signature": "func Handle(ctx context.Context, env factory.Env, event Event) error",
+        "comment": "Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.",
+        "optional": false
+      },
+      {
+        "name": "Poison",
+        "signature": "func Poison(err error) bool",
+        "comment": "Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.",
+        "optional": true
+      },
+      {
+        "name": "Transient",
+        "signature": "func Transient(err error) bool",
+        "comment": "Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.",
+        "optional": true
+      }
+    ],
+    "groups": [
+      [
+        "Identify"
+      ],
+      [
+        "Handle"
+      ],
+      [
+        "Poison"
+      ],
+      [
+        "Transient"
+      ]
+    ]
+  }
+]

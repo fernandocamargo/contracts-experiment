@@ -1,0 +1,347 @@
+diff --git a/arms/a/features/shipment-history/shipmenthistory.go b/arms/a/features/shipment-history/shipmenthistory.go
+new file mode 100644
+index 0000000..8fae4e5
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipmenthistory.go
+@@ -0,0 +1,152 @@
++// Package shipmenthistory consumes "shipment.scanned" events into an ordered, replay-safe per-shipment view
++// and serves it at GET /shipments/{id}/history.
++package shipmenthistory
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	Topic        = "shipment.scanned"
++	consumerName = "shipment_history"
++	queryEvent   = "shipments.history.read"
++	viewTable    = "shipment-histories"
++	waitingTable = "shipment-history-waiting"
++	maxAttempts  = 3
++)
++
++// ScanEvent is the body of a shipment.scanned message.
++type ScanEvent struct {
++	ShipmentID string `json:"shipmentId"`
++	Customer   string `json:"customer"`
++	Sequence   int64  `json:"sequence"`
++	Location   string `json:"location"`
++}
++
++// View is the stored history of one shipment: only the gapless prefix of events.
++type View struct {
++	ShipmentID string   `json:"shipmentId"`
++	Customer   string   `json:"customer"`
++	Entries    []string `json:"entries"`
++}
++
++func waitingKey(shipmentID string, sequence int64) string {
++	return fmt.Sprintf("%s/%020d", shipmentID, sequence)
++}
++
++// apply stores the event, then moves every event that is now contiguous into the view. Events that arrive early
++// wait in a separate table, so a reader never sees an event before the ones that precede it.
++func apply(tx platform.Tx, evt ScanEvent) error {
++	if err := tx.Lock(viewTable, evt.ShipmentID); err != nil {
++		return err
++	}
++	view := View{ShipmentID: evt.ShipmentID}
++	expected := platform.Absent
++	version, err := tx.Get(viewTable, evt.ShipmentID, &view)
++	if err == nil {
++		expected = version
++	} else if !errors.Is(err, platform.ErrNotFound) {
++		return err
++	}
++	if view.Entries == nil {
++		view.Entries = []string{}
++	}
++	applied := int64(len(view.Entries))
++	if evt.Sequence <= applied {
++		return nil
++	}
++	if _, err := tx.Put(waitingTable, waitingKey(evt.ShipmentID, evt.Sequence), evt, platform.Any); err != nil {
++		return err
++	}
++
++	changed := false
++	for {
++		next := int64(len(view.Entries)) + 1
++		var waiting ScanEvent
++		if _, err := tx.Get(waitingTable, waitingKey(evt.ShipmentID, next), &waiting); err != nil {
++			if errors.Is(err, platform.ErrNotFound) {
++				break
++			}
++			return err
++		}
++		if next == 1 {
++			view.Customer = waiting.Customer
++		}
++		view.Entries = append(view.Entries, waiting.Location)
++		if err := tx.Delete(waitingTable, waitingKey(evt.ShipmentID, next)); err != nil {
++			return err
++		}
++		changed = true
++	}
++	if !changed {
++		return nil
++	}
++	_, err = tx.Put(viewTable, evt.ShipmentID, view, expected)
++	return err
++}
++
++// NewService wires the shipment.scanned consumer and GET /shipments/{id}/history.
++func NewService(deps platform.Dependencies) platform.Service {
++	consume := func(ctx context.Context, msg platform.Message) error {
++		var evt ScanEvent
++		if err := json.Unmarshal(msg.Body, &evt); err != nil {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++		}
++		if evt.ShipmentID == "" || evt.Sequence < 1 {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event")
++		}
++		eventID := fmt.Sprintf("%s/%d", evt.ShipmentID, evt.Sequence)
++		return consumer.ProcessOnce(ctx, deps, consumerName, msg, eventID, maxAttempts, nil,
++			func(_ context.Context, tx platform.Tx) error {
++				return apply(tx, evt)
++			},
++		)
++	}
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /shipments/{id}/history", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, queryEvent)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, queryEvent, "customer", "support") {
++			return
++		}
++
++		var view View
++		err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++			tx := platform.Scoped(rawTx, caller.Tenant)
++			_, getErr := tx.Get(viewTable, r.PathValue("id"), &view)
++			return getErr
++		})
++		if err != nil {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, status, nil)
++			return
++		}
++		if !caller.Has("support") && view.Customer != caller.UserID {
++			platform.WriteError(w, http.StatusForbidden, "forbidden")
++			httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, http.StatusForbidden, nil)
++			return
++		}
++		if view.Entries == nil {
++			view.Entries = []string{}
++		}
++		platform.WriteJSON(w, http.StatusOK, map[string]any{"entries": view.Entries})
++		httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, http.StatusOK, nil)
++	})
++
++	return platform.Service{
++		HTTP:      mux,
++		Consumers: map[string]platform.Handler{Topic: consume},
++	}
++}
+diff --git a/arms/a/features/shipment-history/shipmenthistory_test.go b/arms/a/features/shipment-history/shipmenthistory_test.go
+new file mode 100644
+index 0000000..c8b5543
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipmenthistory_test.go
+@@ -0,0 +1,183 @@
++package shipmenthistory
++
++import (
++	"encoding/json"
++	"fmt"
++	"math/rand"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"sync"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func scan(tenant, id, customer string, seq int64, loc string) platform.Message {
++	body, _ := json.Marshal(ScanEvent{ShipmentID: id, Customer: customer, Sequence: seq, Location: loc})
++	return platform.Message{
++		ID:      fmt.Sprintf("m-%s-%s-%d-%d", tenant, id, seq, rand.Int()),
++		Tenant:  tenant,
++		TraceID: "tr-" + id,
++		Attempt: 1,
++		Body:    body,
++	}
++}
++
++func get(svc platform.Service, token, id string) (int, []string, string) {
++	req := httptest.NewRequest(http.MethodGet, "/shipments/"+id+"/history", nil)
++	if token != "" {
++		req.Header.Set("Authorization", "Bearer "+token)
++	}
++	rec := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++	var res struct {
++		Entries []string `json:"entries"`
++	}
++	_ = json.Unmarshal(rec.Body.Bytes(), &res)
++	return rec.Code, res.Entries, rec.Body.String()
++}
++
++func deliver(t *testing.T, svc platform.Service, msgs ...platform.Message) {
++	t.Helper()
++	for _, m := range msgs {
++		if err := svc.Consumers[Topic](t.Context(), m); err != nil {
++			t.Fatalf("unexpected error: %v", err)
++		}
++	}
++}
++
++func TestEarlyLateAndDuplicateEventsKeepOrder(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	deliver(t, svc, scan("acme", "o1", "ana", 3, "c"))
++	if code, _, _ := get(svc, "token-ana", "o1"); code != http.StatusNotFound {
++		t.Fatalf("view must not exist before event 1, got %d", code)
++	}
++	deliver(t, svc, scan("acme", "o1", "ana", 1, "a"), scan("acme", "o1", "ana", 1, "a-again"))
++	code, entries, _ := get(svc, "token-ana", "o1")
++	if code != http.StatusOK || !reflect.DeepEqual(entries, []string{"a"}) {
++		t.Fatalf("event 3 must wait for 2: %d %v", code, entries)
++	}
++	deliver(t, svc, scan("acme", "o1", "ana", 2, "b"), scan("acme", "o1", "ana", 3, "other"))
++	_, entries, _ = get(svc, "token-ana", "o1")
++	if !reflect.DeepEqual(entries, []string{"a", "b", "c"}) {
++		t.Fatalf("unexpected entries %v", entries)
++	}
++	deliver(t, svc, scan("acme", "o1", "ana", 2, "b"))
++	_, entries, _ = get(svc, "token-ana", "o1")
++	if !reflect.DeepEqual(entries, []string{"a", "b", "c"}) {
++		t.Fatalf("replay changed the view: %v", entries)
++	}
++}
++
++func TestDeadLetters(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	cases := []platform.Message{
++		scan("acme", "", "ana", 1, "x"),
++		scan("acme", "o1", "ana", 0, "x"),
++		scan("acme", "o1", "ana", -2, "x"),
++		scan("", "o1", "ana", 1, "x"),
++		{ID: "bad", Tenant: "acme", Body: []byte(`{nope`)},
++	}
++	for _, m := range cases {
++		deliver(t, svc, m)
++	}
++	if len(world.Queue.Dead) != len(cases) {
++		t.Fatalf("expected %d dead letters, got %d", len(cases), len(world.Queue.Dead))
++	}
++	for _, d := range world.Queue.Dead {
++		if d.Reason == "" || d.Message.TraceID == "" {
++			t.Fatalf("dead letter needs a reason and trace: %+v", d)
++		}
++	}
++	if len(world.Logger.Lines) != len(cases) {
++		t.Fatalf("expected one log line per delivery, got %d", len(world.Logger.Lines))
++	}
++	for _, l := range world.Logger.Lines {
++		if _, ok := l.Fields["tenant"]; !ok || l.TraceID == "" {
++			t.Fatalf("log line lacks tenant or trace: %+v", l)
++		}
++	}
++}
++
++func TestRouteAuthAndTenancy(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++	deliver(t, svc, scan("acme", "o1", "ana", 1, "a"))
++
++	if code, _, _ := get(svc, "", "o1"); code != http.StatusUnauthorized {
++		t.Fatalf("want 401, got %d", code)
++	}
++	if code, _, _ := get(svc, "token-admin", "o1"); code != http.StatusForbidden {
++		t.Fatalf("want 403 for wrong role, got %d", code)
++	}
++	if code, _, body := get(svc, "token-bruno", "o1"); code != http.StatusForbidden || !json.Valid([]byte(body)) {
++		t.Fatalf("want 403 for other customer, got %d %s", code, body)
++	}
++	if code, entries, _ := get(svc, "token-support", "o1"); code != http.StatusOK || len(entries) != 1 {
++		t.Fatalf("support must read: %d %v", code, entries)
++	}
++	if code, _, _ := get(svc, "token-carla", "o1"); code != http.StatusNotFound {
++		t.Fatalf("cross-tenant must be 404, got %d", code)
++	}
++	if code, _, _ := get(svc, "token-ana", "missing"); code != http.StatusNotFound {
++		t.Fatalf("want 404, got %d", code)
++	}
++	last := world.Logger.Lines[len(world.Logger.Lines)-1]
++	if last.Fields["tenant"] != "acme" {
++		t.Fatalf("log must carry tenant: %+v", last)
++	}
++}
++
++func TestTenantsDoNotShareViewsOrDedup(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++	deliver(t, svc, scan("acme", "o1", "ana", 1, "a"), scan("globex", "o1", "carla", 1, "g"))
++	_, a, _ := get(svc, "token-ana", "o1")
++	_, g, _ := get(svc, "token-carla", "o1")
++	if !reflect.DeepEqual(a, []string{"a"}) || !reflect.DeepEqual(g, []string{"g"}) {
++		t.Fatalf("tenants leaked: %v %v", a, g)
++	}
++}
++
++func TestConcurrentShuffledDeliveryConverges(t *testing.T) {
++	const n = 30
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	var msgs []platform.Message
++	for seq := int64(1); seq <= n; seq++ {
++		m := scan("acme", "o1", "ana", seq, fmt.Sprintf("loc-%d", seq))
++		msgs = append(msgs, m, m)
++	}
++	rand.Shuffle(len(msgs), func(i, j int) { msgs[i], msgs[j] = msgs[j], msgs[i] })
++
++	var wg sync.WaitGroup
++	for _, m := range msgs {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			if err := svc.Consumers[Topic](t.Context(), m); err != nil {
++				t.Errorf("unexpected error: %v", err)
++			}
++		}()
++	}
++	wg.Wait()
++
++	want := make([]string, n)
++	for i := range want {
++		want[i] = fmt.Sprintf("loc-%d", i+1)
++	}
++	_, entries, _ := get(svc, "token-ana", "o1")
++	if !reflect.DeepEqual(entries, want) {
++		t.Fatalf("entries out of order: %v", entries)
++	}
++	if len(world.Queue.Dead) != 0 {
++		t.Fatalf("unexpected dead letters: %d", len(world.Queue.Dead))
++	}
++}

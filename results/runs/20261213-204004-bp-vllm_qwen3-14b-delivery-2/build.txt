@@ -1,0 +1,6 @@
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/credit-store-balance
+checkout/arms/b/features/credit-store-balance/contracts.go:43:73: undefined: factory.Absent
+checkout/arms/b/features/credit-store-balance/contracts.go:55:71: undefined: factory.Absent
+checkout/arms/b/features/credit-store-balance/contracts.go:66:71: undefined: factory.Absent
+checkout/arms/b/features/credit-store-balance/contracts.go:84:73: undefined: factory.Absent
+checkout/arms/b/features/credit-store-balance/contracts.go:96:71: undefined: factory.Any

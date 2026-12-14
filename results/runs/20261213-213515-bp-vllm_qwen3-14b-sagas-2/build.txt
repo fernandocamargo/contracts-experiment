@@ -1,0 +1,12 @@
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement
+checkout/arms/b/features/send-replacement/contracts.go:75:61: undefined: input
+checkout/arms/b/features/send-replacement/contracts.go:90:51: undefined: input
+checkout/arms/b/features/send-replacement/contracts.go:105:51: undefined: input
+checkout/arms/b/features/send-replacement/contracts.go:105:51: too many arguments in call to services.Catalogue.Price
+	have (context.Context, string, unknown type)
+	want (context.Context, string)
+checkout/arms/b/features/send-replacement/contracts.go:115:71: cannot convert state.Total (variable of type int) to type platform.Money
+checkout/arms/b/features/send-replacement/contracts.go:125:9: too many return values
+	have (platform.Receipt, error)
+	want (error)
+checkout/arms/b/features/send-replacement/contracts.go:125:44: cannot use state.Total (variable of type int) as platform.Money value in argument to services.Provider.Refund

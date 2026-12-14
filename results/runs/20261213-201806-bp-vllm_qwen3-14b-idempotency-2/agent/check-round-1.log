@@ -1,0 +1,12 @@
+
+=== FAIL: go build ./... ===
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/refund-payment
+checkout/arms/b/features/refund-payment/contracts.go:78:9: assignment mismatch: 1 variable but env.Provider.Refund returns 2 values
+checkout/arms/b/features/refund-payment/contracts.go:78:111: too many arguments in call to env.Provider.Refund
+	have (context.Context, string, platform.Money, unknown type)
+	want (context.Context, string, platform.Money)
+checkout/arms/b/features/refund-payment/contracts.go:78:115: env.RetryPolicy is not a type
+checkout/arms/b/features/refund-payment/contracts.go:78:156: env.Backoff is not a type
+checkout/arms/b/features/refund-payment/contracts.go:78:221: env.CircuitBreaker is not a type
+checkout/arms/b/features/refund-payment/contracts.go:103:49: undefined: receiptID
+

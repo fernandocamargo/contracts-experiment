@@ -1,0 +1,454 @@
+diff --git a/arms/a/features/send-replacement/sendreplacement.go b/arms/a/features/send-replacement/sendreplacement.go
+new file mode 100644
+index 0000000..a02175d
+--- /dev/null
++++ b/arms/a/features/send-replacement/sendreplacement.go
+@@ -0,0 +1,369 @@
++// Package sendreplacement implements POST /replacements: a durable saga that reserves stock, buys a label,
++// prices the item and captures the payment, then stores the replacement and publishes replacement.sent.
++package sendreplacement
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"math/rand/v2"
++	"net/http"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/saga"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	event = "replacements.send"
++
++	sagaBudget     = 5 * time.Second
++	attempts       = 2
++	baseDelay      = 200 * time.Millisecond
++	maxDelay       = 1000 * time.Millisecond
++	attemptTimeout = 2000 * time.Millisecond
++	breakerFails   = 4
++	breakerOpen    = 60 * time.Second
++)
++
++type request struct {
++	SKU      string           `json:"sku"`
++	Quantity int              `json:"quantity"`
++	Address  platform.Address `json:"address"`
++}
++
++type replacement struct {
++	ID       string `json:"id"`
++	SKU      string `json:"sku"`
++	Quantity int    `json:"quantity"`
++	Tenant   string `json:"tenant"`
++	OwnerID  string `json:"ownerId"`
++}
++
++type response struct {
++	ID string `json:"id"`
++}
++
++// undoFailure hides the transient nature of an undo error: each undo makes its own bounded attempts,
++// and the saga kit must not retry it again. A failed undo stays pending and is retried by Recover.
++type undoFailure struct{ msg string }
++
++func (e undoFailure) Error() string { return e.msg }
++
++// NewService wires POST /replacements and the saga recovery.
++func NewService(deps platform.Dependencies) platform.Service {
++	invBreaker := resilience.NewBreaker(deps.Clock, breakerFails, breakerOpen)
++	carBreaker := resilience.NewBreaker(deps.Clock, breakerFails, breakerOpen)
++	catBreaker := resilience.NewBreaker(deps.Clock, breakerFails, breakerOpen)
++	payBreaker := resilience.NewBreaker(deps.Clock, breakerFails, breakerOpen)
++
++	stepKey := func(st *saga.State, step string) string { return st.SagaID() + ":" + step }
++
++	call := func(ctx context.Context, breaker *resilience.Breaker, forward bool, fn func(context.Context) error) error {
++		return callService(ctx, deps.Clock, breaker, forward, fn)
++	}
++	undo := func(ctx context.Context, breaker *resilience.Breaker, fn func(context.Context) error) error {
++		if err := callService(ctx, deps.Clock, breaker, false, fn); err != nil {
++			return undoFailure{msg: "undo failed: " + err.Error()}
++		}
++		return nil
++	}
++
++	steps := []saga.Step{
++		{
++			Name: "reserve",
++			Do: func(ctx context.Context, st *saga.State) error {
++				var in request
++				if err := st.Get("input", &in); err != nil {
++					return err
++				}
++				var res platform.Reservation
++				err := call(ctx, invBreaker, true, func(c context.Context) error {
++					var e error
++					res, e = deps.Inventory.Reserve(c, stepKey(st, "reserve"), in.SKU, in.Quantity)
++					return e
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("reservation", res)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var res platform.Reservation
++				if err := st.Get("reservation", &res); err != nil {
++					return nil
++				}
++				return undo(ctx, invBreaker, func(c context.Context) error {
++					return deps.Inventory.Release(c, res.ID)
++				})
++			},
++		},
++		{
++			Name: "label",
++			Do: func(ctx context.Context, st *saga.State) error {
++				var in request
++				if err := st.Get("input", &in); err != nil {
++					return err
++				}
++				var lbl platform.Label
++				err := call(ctx, carBreaker, true, func(c context.Context) error {
++					var e error
++					lbl, e = deps.Carrier.Label(c, stepKey(st, "label"), in.Address)
++					return e
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("label", lbl)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var lbl platform.Label
++				if err := st.Get("label", &lbl); err != nil {
++					return nil
++				}
++				return undo(ctx, carBreaker, func(c context.Context) error {
++					return deps.Carrier.Cancel(c, lbl.ID)
++				})
++			},
++		},
++		{
++			Name: "price",
++			Do: func(ctx context.Context, st *saga.State) error {
++				var in request
++				if err := st.Get("input", &in); err != nil {
++					return err
++				}
++				var price platform.Money
++				err := call(ctx, catBreaker, true, func(c context.Context) error {
++					var e error
++					price, e = deps.Catalogue.Price(c, in.SKU)
++					return e
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("price", price)
++			},
++		},
++		{
++			Name:  "capture",
++			After: []string{"price", "reserve", "label"},
++			Do: func(ctx context.Context, st *saga.State) error {
++				total, err := totalOf(st)
++				if err != nil {
++					return err
++				}
++				var rcpt platform.Receipt
++				err = call(ctx, payBreaker, true, func(c context.Context) error {
++					var e error
++					rcpt, e = deps.Provider.Capture(c, stepKey(st, "capture"), total)
++					return e
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("capture", rcpt)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				total, err := totalOf(st)
++				if err != nil {
++					return nil
++				}
++				return undo(ctx, payBreaker, func(c context.Context) error {
++					_, e := deps.Provider.Refund(c, stepKey(st, "capture"), total)
++					return e
++				})
++			},
++		},
++	}
++
++	runner, err := saga.NewRunner(deps, saga.Config{
++		Name:         "send_replacement",
++		Budget:       sagaBudget,
++		ResultStatus: http.StatusCreated,
++		BuildResult: func(tx platform.Tx, st *saga.State) (int, any, error) {
++			var in request
++			if err := st.Get("input", &in); err != nil {
++				return 0, nil, err
++			}
++			var owner string
++			_ = st.Get("ownerId", &owner)
++			row := replacement{ID: st.SagaID(), SKU: in.SKU, Quantity: in.Quantity, Tenant: st.Tenant(), OwnerID: owner}
++			if _, err := tx.Put("replacements", row.ID, row, platform.Any); err != nil {
++				return 0, nil, err
++			}
++			payload, err := json.Marshal(response{ID: row.ID})
++			if err != nil {
++				return 0, nil, err
++			}
++			tx.Publish("replacement.sent", platform.Message{
++				ID:      "replacement-sent-" + row.ID,
++				Topic:   "replacement.sent",
++				Body:    payload,
++				TraceID: st.TraceID(),
++			})
++			return http.StatusCreated, response{ID: row.ID}, nil
++		},
++	}, steps)
++	if err != nil {
++		panic(err)
++	}
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /replacements", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, event)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, event, "customer") {
++			return
++		}
++
++		fail := func(err error) {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, event, caller.Tenant, status, nil)
++		}
++
++		var req request
++		if _, err := httpkit.ReadJSON(r, &req); err != nil {
++			fail(err)
++			return
++		}
++		if err := validate(req); err != nil {
++			fail(err)
++			return
++		}
++		key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++		if key == "" {
++			fail(platform.FieldError{Field: "Idempotency-Key", Message: "required"})
++			return
++		}
++
++		canonical, _ := json.Marshal(req)
++		bodyHash := idempotency.HashBody(canonical)
++		id := replacementID(caller.Tenant, key)
++
++		status, body, _, err := runner.Execute(ctx, caller.Tenant, id, key, bodyHash, map[string]any{
++			"input":   req,
++			"ownerId": caller.UserID,
++		})
++		if err != nil {
++			fail(err)
++			return
++		}
++		httpkit.WriteRawJSON(w, status, body)
++		httpkit.LogOutcome(ctx, deps.Logger, event, caller.Tenant, status, map[string]any{"replacementId": id})
++	})
++
++	return platform.Service{HTTP: mux, Recover: runner.Recover}
++}
++
++func validate(req request) error {
++	if strings.TrimSpace(req.SKU) == "" {
++		return platform.FieldError{Field: "sku", Message: "required"}
++	}
++	if req.Quantity < 1 || req.Quantity > 9 {
++		return platform.FieldError{Field: "quantity", Message: "must be from 1 to 9"}
++	}
++	if strings.TrimSpace(req.Address.Line1) == "" {
++		return platform.FieldError{Field: "address.line1", Message: "required"}
++	}
++	if strings.TrimSpace(req.Address.Country) == "" {
++		return platform.FieldError{Field: "address.country", Message: "required"}
++	}
++	return nil
++}
++
++// replacementID is stable for a (tenant, Idempotency-Key) pair and differs between tenants.
++func replacementID(tenant, key string) string {
++	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s|%s", len(tenant), tenant, key)))
++	return "rep-" + hex.EncodeToString(sum[:12])
++}
++
++func totalOf(st *saga.State) (platform.Money, error) {
++	var in request
++	var price platform.Money
++	if err := st.Get("input", &in); err != nil {
++		return platform.Money{}, err
++	}
++	if err := st.Get("price", &price); err != nil {
++		return platform.Money{}, err
++	}
++	return platform.Money{Amount: price.Amount * int64(in.Quantity), Currency: price.Currency}, nil
++}
++
++// callService makes up to `attempts` calls through the breaker. A forward call only gets the time left of the
++// saga; an undo ignores the saga deadline.
++func callService(
++	ctx context.Context,
++	clock platform.Clock,
++	breaker *resilience.Breaker,
++	forward bool,
++	fn func(context.Context) error,
++) error {
++	var deadline time.Time
++	hasDeadline := false
++	if forward {
++		deadline, hasDeadline = saga.ClockDeadline(ctx)
++	}
++
++	var lastErr error
++	for attempt := 1; attempt <= attempts; attempt++ {
++		timeout := attemptTimeout
++		if hasDeadline {
++			left := deadline.Sub(clock.Now())
++			if left <= 0 {
++				return platform.ErrTimeout
++			}
++			if left < timeout {
++				timeout = left
++			}
++		}
++		if err := ctx.Err(); err != nil {
++			if errors.Is(err, context.DeadlineExceeded) {
++				return platform.ErrTimeout
++			}
++			return err
++		}
++
++		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
++		err := breaker.Execute(attemptCtx, func(c context.Context) error {
++			e := fn(c)
++			if e != nil && errors.Is(e, context.DeadlineExceeded) {
++				return platform.ErrTimeout
++			}
++			return e
++		})
++		cancel()
++
++		if err == nil {
++			return nil
++		}
++		lastErr = err
++		if attempt == attempts ||
++			!(errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout)) {
++			return err
++		}
++
++		wait := baseDelay << (attempt - 1)
++		if wait > maxDelay {
++			wait = maxDelay
++		}
++		wait += time.Duration(rand.Int64N(int64(wait/2) + 1))
++		if hasDeadline && clock.Now().Add(wait).After(deadline) {
++			return platform.ErrTimeout
++		}
++		if err := clock.Sleep(ctx, wait); err != nil {
++			return err
++		}
++	}
++	return lastErr
++}
+diff --git a/arms/a/features/send-replacement/sendreplacement_test.go b/arms/a/features/send-replacement/sendreplacement_test.go
+new file mode 100644
+index 0000000..b29354f
+--- /dev/null
++++ b/arms/a/features/send-replacement/sendreplacement_test.go
+@@ -0,0 +1,73 @@
++package sendreplacement
++
++import (
++	"bytes"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++const body = `{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","city":"Berlin","postalCode":"10115","country":"DE"}}`
++
++func post(svc platform.Service, token, key, payload string) *httptest.ResponseRecorder {
++	req := httptest.NewRequest(http.MethodPost, "/replacements", bytes.NewBufferString(payload))
++	req.Header.Set("Authorization", "Bearer "+token)
++	if key != "" {
++		req.Header.Set("Idempotency-Key", key)
++	}
++	rec := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(rec, req)
++	return rec
++}
++
++func TestHappyPathAndReplay(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	first := post(svc, "token-ana", "k1", body)
++	if first.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", first.Code, first.Body.String())
++	}
++	second := post(svc, "token-ana", "k1", body)
++	if second.Code != http.StatusCreated || second.Body.String() != first.Body.String() {
++		t.Fatalf("replay differs: %d %s", second.Code, second.Body.String())
++	}
++	if world.Provider.Count("capture", "") != 1 || world.Inventory.Count("reserve", "") != 1 {
++		t.Fatal("steps must run once")
++	}
++	if len(world.Queue.On("replacement.sent")) != 1 {
++		t.Fatal("expected one event")
++	}
++	if post(svc, "token-ana", "k1", `{"sku":"sku-2","quantity":1,"address":{"line1":"a","country":"DE"}}`).Code != http.StatusUnprocessableEntity {
++		t.Fatal("expected 422 on mismatch")
++	}
++	if post(svc, "token-ana", "", body).Code != http.StatusBadRequest {
++		t.Fatal("expected 400 without key")
++	}
++	if post(svc, "token-ana", "k2", `{"sku":"","quantity":1}`).Code != http.StatusBadRequest {
++		t.Fatal("expected 400 on invalid body")
++	}
++	if post(svc, "token-support", "k3", body).Code != http.StatusForbidden {
++		t.Fatal("expected 403")
++	}
++}
++
++func TestFailureUndoesFinishedSteps(t *testing.T) {
++	world := memory.NewWorld()
++	world.Provider.Always = platform.ErrRejected
++	svc := NewService(world.Dependencies())
++
++	rec := post(svc, "token-ana", "k1", body)
++	if rec.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("expected 422, got %d", rec.Code)
++	}
++	if world.Inventory.Count("release", "") != 1 || world.Carrier.Count("cancel", "") != 1 {
++		t.Fatalf("expected undos, release=%d cancel=%d", world.Inventory.Count("release", ""), world.Carrier.Count("cancel", ""))
++	}
++	if len(world.Queue.On("replacement.sent")) != 0 {
++		t.Fatal("no event expected")
++	}
++}

@@ -1,0 +1,169 @@
+diff --git a/checkout/arms/b/features/send-replacement/contracts.go b/checkout/arms/b/features/send-replacement/contracts.go
+index de41b81..0ee4fd4 100644
+--- a/checkout/arms/b/features/send-replacement/contracts.go
++++ b/checkout/arms/b/features/send-replacement/contracts.go
+@@ -1,80 +1,146 @@
+-// Package sendreplacement holds the decisions of the feature send-replacement. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package sendreplacement
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++type Input struct {
++	SKU      string
++	Quantity int
++	Address  platform.Address
++}
+ 
+-// State is what the saga's steps know and remember. It is stored after each step.
+-type State struct{}
++type State struct {
++	Customer      string
++	SKU           string
++	Quantity      int
++	Address       platform.Address
++	Price         platform.Money
++	Score         int
++	Reservation   string "omitempty:\"\""
++	Authorization string "omitempty:\"\""
++	Label         string "omitempty:\"\""
++}
+ 
+-// Output is the answer.
+-type Output struct{}
++type Output struct {
++	OrderID string
++	Total   platform.Money
++	Label   string
++}
+ 
++// Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
++	switch {
++	case input.SKU == "":
++		return platform.FieldError{Field: "sku", Message: "is required"}
++	case input.Quantity < 1 || input.Quantity > 9:
++		return platform.FieldError{Field: "quantity", Message: "must be from 1 to 9"}
++	case input.Address.Line1 == "":
++		return platform.FieldError{Field: "address.line1", Message: "is required"}
++	case input.Address.Country == "":
++		return platform.FieldError{Field: "address.country", Message: "is required"}
++	}
+ 	return nil
+ }
+ 
++// Authorize returns factory.Forbidden when the caller may not do this. The build answers 403.
+ // Authorize returns factory.Forbidden when the caller may not do this. The build answers 403.
+ func Authorize(caller platform.Identity, input Input) error {
++	if !caller.Has("customer") {
++		return factory.Forbidden("")
++	}
+ 	return nil
+ }
+ 
++// Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.
+ // Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.
+ func Same(input Input) any {
+ 	return input
+ }
+ 
++// Begin returns the saga's first state.
+ // Begin returns the saga's first state.
+ func Begin(caller platform.Identity, input Input) State {
+-	return State{}
++	return State{Customer: caller.UserID, SKU: input.SKU, Quantity: input.Quantity, Address: input.Address}
+ }
+ 
++// StepReserve is the step "reserve". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ // StepReserve is the step "reserve". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepReserve(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	reservation, err := services.Inventory.Reserve(ctx, key, state.SKU, state.Quantity)
++	state.Reservation = reservation.ID
++	return err
+ }
+ 
++// UndoReserve undoes the step "reserve" when a later step fails. key is the step's key.
+ // UndoReserve undoes the step "reserve" when a later step fails. key is the step's key.
+ func UndoReserve(ctx context.Context, services factory.Services, key string, state State) error {
+-	return errors.New("not decided yet")
++	return services.Inventory.Release(ctx, state.Reservation)
+ }
+ 
++// StepLabel is the step "label". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ // StepLabel is the step "label". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepLabel(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	label, err := services.Carrier.Label(ctx, key, state.Address)
++	state.Label = label.ID
++	return err
+ }
+ 
++// UndoLabel undoes the step "label" when a later step fails. key is the step's key.
+ // UndoLabel undoes the step "label" when a later step fails. key is the step's key.
+ func UndoLabel(ctx context.Context, services factory.Services, key string, state State) error {
+-	return errors.New("not decided yet")
++	return services.Carrier.Cancel(ctx, state.Label)
+ }
+ 
++// StepPrice is the step "price". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ // StepPrice is the step "price". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepPrice(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	unit, err := services.Catalogue.Price(ctx, state.SKU)
++	if err != nil {
++		return err
++	}
++	state.Price = platform.Money{Amount: unit.Amount * int64(state.Quantity), Currency: unit.Currency}
++	return nil
+ }
+ 
++// StepCapture is the step "capture". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ // StepCapture is the step "capture". Give key to the other service as the call's idempotency key. Write what later steps need into state.
+ func StepCapture(ctx context.Context, services factory.Services, key string, state *State) error {
+-	return errors.New("not decided yet")
++	receipt, err := services.Provider.Capture(ctx, key, state.Price)
++	state.Authorization = receipt.ID
++	return err
+ }
+ 
++// UndoCapture undoes the step "capture" when a later step fails. key is the step's key.
+ // UndoCapture undoes the step "capture" when a later step fails. key is the step's key.
+ func UndoCapture(ctx context.Context, services factory.Services, key string, state State) error {
+-	return errors.New("not decided yet")
++	_, err := services.Provider.Refund(ctx, key, state.Price)
++	return err
+ }
+ 
++// Finish writes the result after the last step, in one transaction, and returns the answer. id is the saga's id. An error undoes every step.
+ // Finish writes the result after the last step, in one transaction, and returns the answer. id is the saga's id. An error undoes every step.
+ func Finish(ctx context.Context, env factory.Env, id string, state State) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	if _, err := env.Tx.Put("replacements", id, state, platform.Absent); err != nil {
++		return Output{}, err
++	}
++	if err := env.Publish("replacement.sent", map[string]any{"id": id}); err != nil {
++		return Output{}, err
++	}
++	return Output{OrderID: id, Total: state.Price, Label: state.Label}, nil
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++// Transient decides which failures of another service may be retried.
++func Transient(err error) bool {
++	switch err {
++	case platform.ErrUnavailable, platform.ErrTimeout:
++		return true
++	default:
++		return false
++	}
+ }

@@ -1,0 +1,1 @@
+Way A workspace ready: AGENTS.md, opencode.json, .opencode/, and .opencode/bin/rulecheck installed.

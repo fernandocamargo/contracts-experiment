@@ -1,0 +1,6 @@
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement","Action":"build-output","Output":"# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement","Action":"build-output","Output":"checkout/arms/b/features/send-replacement/contracts.go:102:43: state.Authorization undefined (type State has no field or method Authorization)\n"}
+{"ImportPath":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement","Action":"build-fail"}
+{"Time":"2026-12-13T13:57:39.343892214Z","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-13T13:57:39.344206934Z","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"FAIL\tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-13T13:57:39.344273564Z","Action":"fail","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":0,"FailedBuild":"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/send-replacement"}

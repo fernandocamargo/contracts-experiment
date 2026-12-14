@@ -1,0 +1,53 @@
+{
+ "arm": "a",
+ "model": "openai/gpt-6.2-sol",
+ "task": "growth-3",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": true,
+ "hidden_pass": 1,
+ "hidden_total": 1,
+ "all_pass": true,
+ "failed_checks": [],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 110,
+ "lines_removed": 0,
+ "seconds": 125,
+ "tokens": {
+  "input": 36561,
+  "output": 3943,
+  "reasoning": 215,
+  "cache.read": 163584,
+  "cache.write": 0
+ },
+ "tool_calls": 22,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 1
+  },
+  "harness": {
+   "build": 1,
+   "vet": 0,
+   "test": 1,
+   "generate": 0,
+   "check": 2
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": true
+ },
+ "token_scan": 0
+}

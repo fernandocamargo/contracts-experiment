@@ -1,0 +1,5 @@
+go: downloading github.com/golang/protobuf v1.5.4
+go: downloading google.golang.org/protobuf v1.33.0
+arms/a/features/credit-store-balance/main.go:11:2: package checkout/platform is not in std (/usr/local/go/src/checkout/platform)
+arms/a/features/credit-store-balance/main.go:12:2: package checkout/platform/queue is not in std (/usr/local/go/src/checkout/platform/queue)
+arms/a/features/credit-store-balance/main.go:13:2: package checkout/platform/storage is not in std (/usr/local/go/src/checkout/platform/storage)

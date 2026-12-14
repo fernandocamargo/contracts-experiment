@@ -1,0 +1,3 @@
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/credit-store-balance
+checkout/arms/b/features/credit-store-balance/contracts.go:73:7: platform.ErrUnavailable (variable of interface type error) is not a type
+checkout/arms/b/features/credit-store-balance/contracts.go:73:32: platform.ErrTimeout (variable of interface type error) is not a type

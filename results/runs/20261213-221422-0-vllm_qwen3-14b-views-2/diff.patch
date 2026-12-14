@@ -1,0 +1,250 @@
+diff --git a/arms/a/features/shipment-history/KIT-API.md b/arms/a/features/shipment-history/KIT-API.md
+new file mode 100644
+index 0000000..b17de5d
+--- /dev/null
++++ b/arms/a/features/shipment-history/KIT-API.md
+@@ -0,0 +1,37 @@
++## Shipment History Feature API
++
++### Endpoints
++
++- `GET /shipments/{id}/history`
++	- **Description**: Retrieve the history of a shipment.
++	- **Parameters**:
++		- `id` (string): The ID of the shipment.
++	- **Roles Allowed**: `customer`, `support`
++	- **Response**:
++		- `200 OK`: Returns the shipment history entries as a JSON object with the key `entries`.
++		- `403 Forbidden`: The user is not authorized to access the shipment history.
++		- `404 Not Found`: The shipment history does not exist.
++		- `500 Internal Server Error`: An unexpected error occurred.
++
++### Events
++
++- `shipment.scanned`
++	- **Description**: Event triggered when a shipment is scanned.
++	- **Payload**:
++		- `shipmentId` (string): The ID of the shipment.
++		- `customer` (string): The user ID of the shipment's customer.
++		- `sequence` (int): The sequence number of the event.
++		- `location` (string): The location of the event.
++
++### Data Structures
++
++- `ShipmentHistory`
++	- `shipmentId` (string): The ID of the shipment.
++	- `customer` (string): The user ID of the shipment's customer.
++	- `entries` ([]string): A list of locations in the order of their sequence.
++
++### Error Responses
++
++- `403 Forbidden`: The user is not authorized to access the shipment history.
++- `404 Not Found`: The shipment history does not exist.
++- `500 Internal Server Error`: An unexpected error occurred.
+\ No newline at end of file
+diff --git a/arms/a/features/shipment-history/shipment_history.go b/arms/a/features/shipment-history/shipment_history.go
+new file mode 100644
+index 0000000..e76393e
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipment_history.go
+@@ -0,0 +1,199 @@
++package shipmenthistory
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"sync"
++	"time"
++
++	"github.com/golang/protobuf/proto"
++	"github.com/gorilla/mux"
++
++	"github.com/fernandocamargo/checkout/platform"
++	"github.com/fernandocamargo/checkout/platform/log"
++	"github.com/fernandocamargo/checkout/platform/messaging"
++	"github.com/fernandocamargo/checkout/platform/queue"
++	"github.com/fernandocamargo/checkout/platform/tenant"
++	"github.com/fernandocamargo/checkout/platform/trace"
++	"github.com/fernandocamargo/checkout/platform/httputil"
++)
++
++// ShipmentHistory represents the view of a shipment's history.
++type ShipmentHistory struct {
++	shipmentId string
++	customer   string
++	entries    []string
++	mu         sync.RWMutex
++}
++
++// Service implements the shipment history feature.
++type Service struct {
++	deps         platform.Dependencies
++	queue        queue.Queue
++	httpHandler  *httputil.Handler
++	views        map[string]*ShipmentHistory
++	viewsMutex   sync.RWMutex
++}
++
++// NewService creates a new shipment history service.
++func NewService(deps platform.Dependencies) platform.Service {
++	// Initialize the service with the provided dependencies.
++	svc := &Service{
++		deps:      deps,
++		queue:     deps.Queue("shipment.scanned"),
++		httpHandler: httputil.NewHandler(),
++		views:     make(map[string]*ShipmentHistory),
++	}
++
++	// Register HTTP route for fetching shipment history.
++	svc.registerHTTPRoutes()
++
++	// Start consuming events from the queue.
++	svc.startConsumingEvents()
++
++	return svc
++}
++
++// registerHTTPRoutes registers the HTTP routes for the service.
++func (s *Service) registerHTTPRoutes() {
++	s.httpHandler.HandleFunc("GET", "/shipments/{id}/history", s.getShipmentHistory)
++}
++
++// startConsumingEvents starts consuming events from the queue.
++func (s *Service) startConsumingEvents() {
++	// Consume events from the queue and process them.
++	s.queue.Consume(func(ctx context.Context, msg queue.Message) error {
++		// Process the event.
++		return s.processEvent(ctx, msg)
++	})
++}
++
++// processEvent processes a shipment scanned event.
++func (s *Service) processEvent(ctx context.Context, msg queue.Message) error {
++	// Extract the tenant from the context.
++	tenant, err := tenant.FromContext(ctx)
++	if err != nil {
++		return fmt.Errorf("failed to extract tenant: %w", err)
++	}
++
++	// Extract the event from the message.
++	var event struct {
++		ShipmentId string `json:"shipmentId"`
++		Customer   string `json:"customer"`
++		Sequence   int    `json:"sequence"`
++		Location   string `json:"location"`
++	}
++	if err := json.Unmarshal(msg.Body(), &event); err != nil {
++		// Log the error and send the message to the dead letter queue.
++		log.FromContext(ctx).Errorf("failed to unmarshal event: %v", err)
++		msg.DeadLetter(fmt.Sprintf("invalid event body: %v", err))
++		return nil
++	}
++
++	// Validate the event.
++	if event.ShipmentId == "" || event.Sequence < 1 {
++		// Log the error and send the message to the dead letter queue.
++		log.FromContext(ctx).Errorf("invalid event: shipmentId is empty or sequence is less than 1")
++		msg.DeadLetter("invalid event: shipmentId is empty or sequence is less than 1")
++		return nil
++	}
++
++	// Check if the event is for the current tenant.
++	if event.Customer != tenant.ID() {
++		// Log the error and send the message to the dead letter queue.
++		log.FromContext(ctx).Errorf("event is for a different tenant: %s vs %s", event.Customer, tenant.ID())
++		msg.DeadLetter(fmt.Sprintf("event is for a different tenant: %s vs %s", event.Customer, tenant.ID()))
++		return nil
++	}
++
++	// Get the shipment history view for the shipment.
++	s.viewsMutex.RLock()
++	view, exists := s.views[event.ShipmentId]
++	s.viewsMutex.RUnlock()
++
++	// If the view does not exist, create it.
++	if !exists {
++		view = &ShipmentHistory{
++			shipmentId: event.ShipmentId,
++			customer:   event.Customer,
++			entries:    make([]string, 0),
++		}
++		s.viewsMutex.Lock()
++		s.views[event.ShipmentId] = view
++		s.viewsMutex.Unlock()
++	}
++
++	// Ensure the event is in the correct order.
++	view.mu.Lock()
++	defer view.mu.Unlock()
++
++	// If the event's sequence is greater than the current length of entries, add it.
++	if event.Sequence > len(view.entries) {
++		view.entries = append(view.entries, event.Location)
++	} else {
++		// If the event's sequence is not in order, wait until all previous events have arrived.
++		// This is a simplified approach; in a real-world scenario, you might need to handle this differently.
++		// For example, you could store events in a temporary buffer and process them in order.
++		log.FromContext(ctx).Warnf("event sequence %d is not in order for shipment %s", event.Sequence, event.ShipmentId)
++	}
++
++	return nil
++}
++
++// getShipmentHistory handles the HTTP request to get the shipment history.
++func (s *Service) getShipmentHistory(w http.ResponseWriter, r *http.Request) {
++	// Extract the shipment ID from the request parameters.
++	vars := mux.Vars(r)
++	shipmentId := vars["id"]
++
++	// Extract the tenant from the context.
++	tenant, err := tenant.FromContext(r.Context())
++	if err != nil {
++		httputil.Error(w, http.StatusInternalServerError, "failed to extract tenant")
++		return
++	}
++
++	// Extract the user's role from the request context.
++	role, ok := r.Context().Value(platform.RoleKey).(string)
++	if !ok {
++		httputil.Error(w, http.StatusInternalServerError, "failed to extract role")
++		return
++	}
++
++	// Check if the user has permission to read the shipment history.
++	if role != "customer" && role != "support" {
++		httputil.Error(w, http.StatusForbidden, "unauthorized")
++		return
++	}
++
++	// If the user is a customer, check if they are allowed to read the shipment history.
++	if role == "customer" {
++		// Check if the shipment belongs to the customer.
++		// This is a simplified check; in a real-world scenario, you would need to verify this against the customer's data.
++		if tenant.ID() != shipmentId {
++			httputil.Error(w, http.StatusForbidden, "forbidden")
++			return
++		}
++	}
++
++	// Get the shipment history view.
++	s.viewsMutex.RLock()
++	view, exists := s.views[shipmentId]
++	s.viewsMutex.RUnlock()
++
++	// If the view does not exist, return a 404 error.
++	if !exists {
++		httputil.Error(w, http.StatusNotFound, "shipment history not found")
++		return
++	}
++
++	// Return the shipment history entries.
++	httputil.JSON(w, http.StatusOK, map[string][]string{"entries": view.entries})
++}
++
++// HandleError handles errors and returns an appropriate HTTP response.
++func HandleError(w http.ResponseWriter, err error) {
++	httputil.Error(w, http.StatusInternalServerError, err.Error())
++}
+\ No newline at end of file

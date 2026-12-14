@@ -1,0 +1,8 @@
+{"ts_ms": 1797176288016, "event": "run_start", "way": "B+", "model": "anthropic/claude-fable-5-2", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797176288161, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3599}
+{"ts_ms": 1797176337313, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 7, "total_turns": 7}
+{"ts_ms": 1797176337406, "event": "check_start", "round": 1}
+{"ts_ms": 1797176342556, "event": "check_finish", "round": 1, "exit": 0, "ms": 5140, "log": "check-round-1.log"}
+{"ts_ms": 1797176342670, "event": "check_start", "round": 2}
+{"ts_ms": 1797176347298, "event": "check_finish", "round": 2, "exit": 0, "ms": 4627, "log": "check-round-2.log"}
+{"ts_ms": 1797176347374, "event": "run_finish", "exit": 1, "total_turns": 7}

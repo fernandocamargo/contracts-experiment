@@ -1,0 +1,171 @@
+diff --git a/arms/a/features/expire-seat-holds/service.go b/arms/a/features/expire-seat-holds/service.go
+new file mode 100644
+index 0000000..0d19e68
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/service.go
+@@ -0,0 +1,88 @@
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	jobName = "expire-seat-holds"
++	table   = "seat-holds"
++)
++
++func NewService(deps platform.Dependencies) platform.Service {
++	deps.Scheduler.Every(jobName, time.Minute, func(ctx context.Context, tenant string) error {
++		now := deps.Clock.Now()
++		if platform.TraceID(ctx) == "" {
++			ctx = platform.WithTrace(ctx, fmt.Sprintf("%s:%s:%d", jobName, tenant, now.UnixNano()))
++		}
++		cutoff := now.Add(-10 * time.Minute)
++		err := deps.Store.Transaction(ctx, func(raw platform.Tx) error {
++			tx := platform.Scoped(raw, tenant)
++			// Scan supplies lock order only. Check eligibility under the row lock.
++			var rowErr error
++			err := tx.Scan(table, "", func(key string, _ json.RawMessage) bool {
++				rowErr = expireHold(tx, key, cutoff, tenant, platform.TraceID(ctx))
++				return rowErr == nil
++			})
++			return errors.Join(err, rowErr)
++		})
++		outcome := "success"
++		if err != nil {
++			outcome = "error"
++		}
++		deps.Logger.Log(ctx, jobName, map[string]any{"tenant": tenant, "outcome": outcome})
++		return err
++	})
++	return platform.Service{}
++}
++
++func expireHold(tx platform.Tx, key string, cutoff time.Time, tenant, traceID string) error {
++	if err := tx.Lock(table, key); err != nil {
++		return err
++	}
++	var hold map[string]json.RawMessage
++	version, err := tx.Get(table, key, &hold)
++	if errors.Is(err, platform.ErrNotFound) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	var status string
++	if err := json.Unmarshal(hold["status"], &status); err != nil {
++		return err
++	}
++	if status != "held" {
++		return nil
++	}
++	var createdAt time.Time
++	if err := json.Unmarshal(hold["createdAt"], &createdAt); err != nil {
++		return err
++	}
++	if createdAt.After(cutoff) {
++		return nil
++	}
++
++	hold["status"] = json.RawMessage(`"expired"`)
++	if _, err := tx.Put(table, key, hold, version); err != nil {
++		return err
++	}
++	body, err := json.Marshal(map[string]json.RawMessage{
++		"holdId": hold["id"], "eventId": hold["eventId"],
++	})
++	if err != nil {
++		return err
++	}
++	tx.Publish("hold.expired", platform.Message{
++		ID:      "hold.expired:" + tenant + ":" + key,
++		TraceID: traceID,
++		Body:    body,
++	})
++	return nil
++}
+diff --git a/arms/a/features/expire-seat-holds/service_test.go b/arms/a/features/expire-seat-holds/service_test.go
+new file mode 100644
+index 0000000..03f71a2
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/service_test.go
+@@ -0,0 +1,71 @@
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"reflect"
++	"testing"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func TestScheduledExpiry(t *testing.T) {
++	world := memory.NewWorld()
++	NewService(world.Dependencies())
++	ctx := context.Background()
++	created := world.Clock.Now().Add(-9 * time.Minute)
++	hold := map[string]any{
++		"id": "h1", "eventId": "ev1", "customer": "ana", "quantity": float64(2),
++		"status": "held", "createdAt": created.Format(time.RFC3339Nano),
++	}
++	if err := world.Store.Transaction(ctx, func(tx platform.Tx) error {
++		if _, err := platform.Scoped(tx, "acme").Put(table, "h1", hold, platform.Absent); err != nil {
++			return err
++		}
++		other := map[string]any{"id": "h1", "eventId": "ev2", "status": "held", "createdAt": created.Add(time.Nanosecond)}
++		_, err := platform.Scoped(tx, "globex").Put(table, "h1", other, platform.Absent)
++		return err
++	}); err != nil {
++		t.Fatal(err)
++	}
++
++	run := func() {
++		t.Helper()
++		world.Clock.Advance(time.Minute)
++		if err := world.Scheduler.Run(ctx); err != nil {
++			t.Fatal(err)
++		}
++	}
++	run()
++	events := world.Queue.On("hold.expired")
++	if len(events) != 1 || events[0].Tenant != "acme" {
++		t.Fatalf("events at cutoff: %+v", events)
++	}
++	var body map[string]string
++	if err := json.Unmarshal(events[0].Body, &body); err != nil || !reflect.DeepEqual(body, map[string]string{"holdId": "h1", "eventId": "ev1"}) {
++		t.Fatalf("unexpected event: %s", events[0].Body)
++	}
++	lines := world.Logger.Lines
++	if len(lines) != 2 || lines[0].Fields["tenant"] != "acme" || lines[1].Fields["tenant"] != "globex" ||
++		lines[0].TraceID == "" || lines[0].TraceID != events[0].TraceID {
++		t.Fatalf("unexpected logs: %+v", lines)
++	}
++	run()
++	run()
++	if events := world.Queue.On("hold.expired"); len(events) != 2 || events[1].Tenant != "globex" {
++		t.Fatalf("events after reruns: %+v", events)
++	}
++	hold["status"] = "expired"
++	if err := world.Store.Transaction(ctx, func(tx platform.Tx) error {
++		var got map[string]any
++		version, err := platform.Scoped(tx, "acme").Get(table, "h1", &got)
++		if err == nil && (version != 2 || !reflect.DeepEqual(got, hold)) {
++			t.Errorf("unexpected hold at version %d: %+v", version, got)
++		}
++		return err
++	}); err != nil {
++		t.Fatal(err)
++	}
++}

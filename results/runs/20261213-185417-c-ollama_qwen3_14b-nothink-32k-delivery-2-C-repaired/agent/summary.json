@@ -1,0 +1,41 @@
+{
+  "variant": "C-repaired",
+  "status": "stalled: two repairs left the same findings for checkout/arms/b/features/credit-store-balance#Transient",
+  "calls": 12,
+  "failed_answers": {
+    "go_parse": 6
+  },
+  "unassigned_share": 0.9696969696969697,
+  "edit_errors": 0,
+  "repeated_helpers": 5,
+  "dropped_quotes": 4,
+  "findings": [
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/credit-store-balance",
+      "file": "checkout/arms/b/features/credit-store-balance/contracts.go",
+      "line": 30,
+      "code": null,
+      "message": "undefined: platform.ErrMalformed",
+      "owner": "checkout/arms/b/features/credit-store-balance#Poison"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/credit-store-balance",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Handle: contracts.go:5:1: expected declaration, found 'if'",
+      "owner": "checkout/arms/b/features/credit-store-balance#Handle"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/credit-store-balance",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Transient: contracts.go:4:1: expected declaration, found 'return'",
+      "owner": "checkout/arms/b/features/credit-store-balance#Transient"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+ "arm": "c",
+ "model": "ollama/qwen3-coder:30b-64k",
+ "task": "views-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 1,
+ "hidden_total": 5,
+ "all_pass": false,
+ "failed_checks": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 0,
+ "lines_removed": 0,
+ "seconds": 968,
+ "tokens": {
+  "input": 413671,
+  "output": 93436
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 250,
+ "failed_answers": {
+  "refused": 250
+ },
+ "unassigned_share": 0,
+ "variant": "",
+ "repeated_helpers": 0,
+ "driver_status": "model call budget exhausted",
+ "build_runs": null
+}

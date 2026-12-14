@@ -1,0 +1,2 @@
+{"ts_ms":1797161561024,"tool":"edit","files":["checkout/arms/b/features/refund-payment/contracts.go"],"steps":[{"name":"go generate ./features","ms":389,"ok":true},{"name":"go build ./...","ms":590,"ok":false}],"ok":false,"rules":[],"lines":3}
+{"ts_ms":1797161579414,"tool":"write","files":["checkout/arms/b/features/refund-payment/contracts.go"],"steps":[{"name":"go generate ./features","ms":94,"ok":true},{"name":"go build ./...","ms":491,"ok":true},{"name":"contractcheck","ms":89,"ok":true}],"ok":true,"rules":[],"lines":1}

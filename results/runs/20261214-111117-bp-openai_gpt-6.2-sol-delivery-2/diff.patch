@@ -1,0 +1,76 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..c5cba2d 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,5 +1,4 @@
+ // Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+@@ -7,17 +6,59 @@ import (
+ 	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Event is the body of one message.
+-type Event struct{}
++// Event is a refund issued as store credit.
++type Event struct {
++	EventID  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int64  `json:"amount"`
++}
++
++type balance struct {
++	Customer string `json:"customer"`
++	Balance  int64  `json:"balance"`
++}
+ 
+-// Identify returns the id that recognises a message delivered again, so each message is handled once.
++// Identify returns the sender's event ID for a valid refund.
+ func Identify(event Event) string {
+-	return ""
++	if validate(event) != nil {
++		// Invalid events must reach Handle even if their ID was already credited.
++		return ""
++	}
++	return event.EventID
+ }
+ 
+-// Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
++// Handle credits the refund in the message tenant's transaction.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++	if err := validate(event); err != nil {
++		return err
++	}
++
++	var stored balance
++	version, err := env.Tx.Get("balances", event.Customer, &stored)
++	if errors.Is(err, platform.ErrNotFound) {
++		version = platform.Absent
++		stored = balance{Customer: event.Customer}
++	} else if err != nil {
++		return err
++	}
++
++	stored.Balance += event.Amount
++	_, err = env.Tx.Put("balances", event.Customer, stored, version)
++	return err
++}
++
++func validate(event Event) error {
++	switch {
++	case event.EventID == "":
++		return platform.FieldError{Field: "eventId", Message: "must not be empty"}
++	case event.Customer == "":
++		return platform.FieldError{Field: "customer", Message: "must not be empty"}
++	case event.Amount < 1 || event.Amount > 10000:
++		return platform.FieldError{Field: "amount", Message: "must be between 1 and 10000"}
++	default:
++		return nil
++	}
+ }

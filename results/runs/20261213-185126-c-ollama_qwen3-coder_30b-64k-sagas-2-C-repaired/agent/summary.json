@@ -1,0 +1,21 @@
+{
+  "variant": "C-repaired",
+  "status": "stalled: two repairs left the same findings for checkout/arms/b/features/send-replacement#Begin,StepReserve,UndoReserve,StepLabel,UndoLabel,StepPrice,StepCapture,UndoCapture,Finish",
+  "calls": 11,
+  "failed_answers": {},
+  "unassigned_share": 1,
+  "edit_errors": 0,
+  "repeated_helpers": 27,
+  "dropped_quotes": 26,
+  "findings": [
+    {
+      "check": "contractcheck",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 107,
+      "code": "B07",
+      "message": "a contract is still a stub ('not decided yet') | FIX: write its decision (REFERENCE.md).",
+      "owner": "checkout/arms/b/features/send-replacement#Begin,StepReserve,UndoReserve,StepLabel,UndoLabel,StepPrice,StepCapture,UndoCapture,Finish"
+    }
+  ]
+}

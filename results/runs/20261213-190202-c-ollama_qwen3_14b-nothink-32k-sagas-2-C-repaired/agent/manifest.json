@@ -1,0 +1,195 @@
+[
+  {
+    "folder": "checkout/arms/b/features/send-replacement",
+    "kind": "saga",
+    "feature": {
+      "calls": {
+        "carrier": {
+          "attempts": 2,
+          "base": "200ms",
+          "cooldown": "60s",
+          "failures": 4,
+          "max": "1000ms",
+          "timeout": "2000ms"
+        },
+        "catalogue": {
+          "attempts": 2,
+          "base": "200ms",
+          "cooldown": "60s",
+          "failures": 4,
+          "max": "1000ms",
+          "timeout": "2000ms"
+        },
+        "inventory": {
+          "attempts": 2,
+          "base": "200ms",
+          "cooldown": "60s",
+          "failures": 4,
+          "max": "1000ms",
+          "timeout": "2000ms"
+        },
+        "provider": {
+          "attempts": 2,
+          "base": "200ms",
+          "cooldown": "60s",
+          "failures": 4,
+          "max": "1000ms",
+          "timeout": "2000ms"
+        }
+      },
+      "deadline": "5s",
+      "kind": "saga",
+      "roles": [
+        "customer"
+      ],
+      "route": "POST /replacements",
+      "status": 201,
+      "steps": [
+        {
+          "calls": "inventory",
+          "name": "reserve",
+          "undo": true
+        },
+        {
+          "calls": "carrier",
+          "name": "label",
+          "undo": true
+        },
+        {
+          "calls": "catalogue",
+          "name": "price",
+          "undo": false
+        },
+        {
+          "after": [
+            "price",
+            "reserve",
+            "label"
+          ],
+          "calls": "provider",
+          "name": "capture",
+          "undo": true
+        }
+      ]
+    },
+    "types": [
+      {
+        "name": "Input",
+        "comment": "Input is the request: its JSON body, and its path and query parameters (tags path:\"name\" and query:\"name\")."
+      },
+      {
+        "name": "State",
+        "comment": "State is what the saga's steps know and remember. It is stored after each step."
+      },
+      {
+        "name": "Output",
+        "comment": "Output is the answer."
+      }
+    ],
+    "slots": [
+      {
+        "name": "Validate",
+        "signature": "func Validate(input Input) error",
+        "comment": "Validate returns a platform.FieldError for the first wrong argument. The build answers 400.",
+        "optional": false
+      },
+      {
+        "name": "Authorize",
+        "signature": "func Authorize(caller platform.Identity, input Input) error",
+        "comment": "Authorize returns factory.Forbidden when the caller may not do this. The build answers 403.",
+        "optional": false
+      },
+      {
+        "name": "Same",
+        "signature": "func Same(input Input) any",
+        "comment": "Same returns what makes two requests the same operation. A repeat with the same Idempotency-Key gets the first answer; a different request with that key gets 422.",
+        "optional": false
+      },
+      {
+        "name": "Begin",
+        "signature": "func Begin(caller platform.Identity, input Input) State",
+        "comment": "Begin returns the saga's first state.",
+        "optional": false
+      },
+      {
+        "name": "StepReserve",
+        "signature": "func StepReserve(ctx context.Context, services factory.Services, key string, state *State) error",
+        "comment": "StepReserve is the step \"reserve\". Give key to the other service as the call's idempotency key. Write what later steps need into state.",
+        "optional": false
+      },
+      {
+        "name": "UndoReserve",
+        "signature": "func UndoReserve(ctx context.Context, services factory.Services, key string, state State) error",
+        "comment": "UndoReserve undoes the step \"reserve\" when a later step fails. key is the step's key.",
+        "optional": false
+      },
+      {
+        "name": "StepLabel",
+        "signature": "func StepLabel(ctx context.Context, services factory.Services, key string, state *State) error",
+        "comment": "StepLabel is the step \"label\". Give key to the other service as the call's idempotency key. Write what later steps need into state.",
+        "optional": false
+      },
+      {
+        "name": "UndoLabel",
+        "signature": "func UndoLabel(ctx context.Context, services factory.Services, key string, state State) error",
+        "comment": "UndoLabel undoes the step \"label\" when a later step fails. key is the step's key.",
+        "optional": false
+      },
+      {
+        "name": "StepPrice",
+        "signature": "func StepPrice(ctx context.Context, services factory.Services, key string, state *State) error",
+        "comment": "StepPrice is the step \"price\". Give key to the other service as the call's idempotency key. Write what later steps need into state.",
+        "optional": false
+      },
+      {
+        "name": "StepCapture",
+        "signature": "func StepCapture(ctx context.Context, services factory.Services, key string, state *State) error",
+        "comment": "StepCapture is the step \"capture\". Give key to the other service as the call's idempotency key. Write what later steps need into state.",
+        "optional": false
+      },
+      {
+        "name": "UndoCapture",
+        "signature": "func UndoCapture(ctx context.Context, services factory.Services, key string, state State) error",
+        "comment": "UndoCapture undoes the step \"capture\" when a later step fails. key is the step's key.",
+        "optional": false
+      },
+      {
+        "name": "Finish",
+        "signature": "func Finish(ctx context.Context, env factory.Env, id string, state State) (Output, error)",
+        "comment": "Finish writes the result after the last step, in one transaction, and returns the answer. id is the saga's id. An error undoes every step.",
+        "optional": false
+      },
+      {
+        "name": "Transient",
+        "signature": "func Transient(err error) bool",
+        "comment": "Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.",
+        "optional": true
+      }
+    ],
+    "groups": [
+      [
+        "Validate"
+      ],
+      [
+        "Authorize"
+      ],
+      [
+        "Same"
+      ],
+      [
+        "Begin",
+        "StepReserve",
+        "UndoReserve",
+        "StepLabel",
+        "UndoLabel",
+        "StepPrice",
+        "StepCapture",
+        "UndoCapture",
+        "Finish"
+      ],
+      [
+        "Transient"
+      ]
+    ]
+  }
+]

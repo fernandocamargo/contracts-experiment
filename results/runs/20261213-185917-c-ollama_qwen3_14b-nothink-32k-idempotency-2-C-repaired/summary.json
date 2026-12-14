@@ -1,0 +1,47 @@
+{
+ "arm": "c",
+ "model": "ollama/qwen3:14b-nothink-32k",
+ "task": "idempotency-2",
+ "invalid": "",
+ "agent_exit": 1,
+ "builds": true,
+ "hidden_pass": 2,
+ "hidden_total": 10,
+ "all_pass": false,
+ "failed_checks": [
+  "validation",
+  "the_operation",
+  "repeated_requests",
+  "the_same_key_at_the_same_moment",
+  "the_limit",
+  "a_refusal",
+  "retries",
+  "the_circuit_breaker"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 32,
+ "lines_removed": 14,
+ "seconds": 159,
+ "tokens": {
+  "input": 106690,
+  "output": 3787
+ },
+ "tool_calls": 0,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": 13,
+ "failed_answers": {
+  "go_parse": 6,
+  "refused": 3
+ },
+ "unassigned_share": 0.9470782800441016,
+ "variant": "C-repaired",
+ "build_runs": null,
+ "repeated_helpers": 8,
+ "dropped_quotes": 28,
+ "driver_status": "stalled: two repairs left the same findings for checkout/arms/b/features/refund-payment#Authorize",
+ "token_scan": 0
+}

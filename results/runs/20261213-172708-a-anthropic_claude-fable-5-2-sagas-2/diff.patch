@@ -1,0 +1,1313 @@
+diff --git a/arms/a/features/send-replacement/calls.go b/arms/a/features/send-replacement/calls.go
+new file mode 100644
+index 0000000..d7db6cf
+--- /dev/null
++++ b/arms/a/features/send-replacement/calls.go
+@@ -0,0 +1,84 @@
++package sendreplacement
++
++import (
++	"context"
++	"errors"
++	"math/rand/v2"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/resilience"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/saga"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	maxAttempts     = 2
++	firstWait       = 200 * time.Millisecond
++	maxWait         = 1000 * time.Millisecond
++	attemptLimit    = 2000 * time.Millisecond
++	breakerFailures = 4
++	breakerOpenFor  = 60 * time.Second
++)
++
++// downstream calls one other service: each attempt has a limit of time, a failure that can pass is tried again
++// after a wait, and every call to the service shares one circuit breaker.
++type downstream struct {
++	clock   platform.Clock
++	breaker *resilience.Breaker
++}
++
++func newDownstream(clock platform.Clock) *downstream {
++	return &downstream{clock: clock, breaker: resilience.NewBreaker(clock, breakerFailures, breakerOpenFor)}
++}
++
++// do makes a step's call inside the saga's deadline: an attempt gets the time that is left when that is less than
++// its own limit, and no attempt starts after the deadline.
++func (service *downstream) do(ctx context.Context, call func(context.Context) error) error {
++	deadline, bounded := saga.ClockDeadline(ctx)
++	return service.run(ctx, deadline, bounded, call)
++}
++
++// undo makes an undo's call. The saga's deadline does not stop it.
++func (service *downstream) undo(ctx context.Context, call func(context.Context) error) error {
++	return service.run(context.WithoutCancel(ctx), time.Time{}, false, call)
++}
++
++func (service *downstream) run(ctx context.Context, deadline time.Time, bounded bool, call func(context.Context) error) error {
++	wait := firstWait
++	for attempt := 1; ; attempt++ {
++		limit := attemptLimit
++		if bounded {
++			left := deadline.Sub(service.clock.Now())
++			if left <= 0 {
++				return platform.ErrTimeout
++			}
++			limit = min(limit, left)
++		}
++		err := service.attempt(ctx, limit, call)
++		if err == nil || attempt == maxAttempts || !resilience.IsTransient(err) {
++			return err
++		}
++		pause := wait + rand.N(wait/2+1)
++		if bounded && !service.clock.Now().Add(pause).Before(deadline) {
++			return platform.ErrTimeout
++		}
++		if err := service.clock.Sleep(ctx, pause); err != nil {
++			return err
++		}
++		wait = min(2*wait, maxWait)
++	}
++}
++
++// attempt makes one call through the circuit breaker. Its limit is cut from the caller's context, so it is never
++// longer than the time the saga has left.
++func (service *downstream) attempt(ctx context.Context, limit time.Duration, call func(context.Context) error) error {
++	attemptCtx, cancel := context.WithTimeout(ctx, limit)
++	defer cancel()
++	return service.breaker.Execute(attemptCtx, func(callCtx context.Context) error {
++		err := call(callCtx)
++		if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
++			return platform.ErrTimeout
++		}
++		return err
++	})
++}
+diff --git a/arms/a/features/send-replacement/replacement.go b/arms/a/features/send-replacement/replacement.go
+new file mode 100644
+index 0000000..8c891b9
+--- /dev/null
++++ b/arms/a/features/send-replacement/replacement.go
+@@ -0,0 +1,320 @@
++// Package sendreplacement sends a replacement item. POST /replacements runs a saga across four services:
++//
++//	[reserve (undo: release), label (undo: cancel), price] in parallel -> capture (undo: refund)
++//	-> the row in "replacements" and the event "replacement.sent", in one transaction.
++//
++// The saga has one deadline, stores its state after each step and each undo, and Service.Recover finishes or
++// undoes every saga that a crash stopped.
++package sendreplacement
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"strings"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/idempotency"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/saga"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	sendEvent   = "replacements.send"
++	sagaName    = "send_replacement"
++	table       = "replacements"
++	sentTopic   = "replacement.sent"
++	budget      = 5 * time.Second
++	minQuantity = 1
++	maxQuantity = 9
++
++	stepReserve = "reserve"
++	stepLabel   = "label"
++	stepPrice   = "price"
++	stepCapture = "capture"
++)
++
++// Request is the body of POST /replacements.
++type Request struct {
++	SKU      string           `json:"sku"`
++	Quantity int              `json:"quantity"`
++	Address  platform.Address `json:"address"`
++}
++
++// Replacement is the row in the table "replacements".
++type Replacement struct {
++	ID            string           `json:"id"`
++	SKU           string           `json:"sku"`
++	Quantity      int              `json:"quantity"`
++	OwnerID       string           `json:"ownerId"`
++	Address       platform.Address `json:"address"`
++	Total         platform.Money   `json:"total"`
++	ReservationID string           `json:"reservationId"`
++	LabelID       string           `json:"labelId"`
++	ReceiptID     string           `json:"receiptId"`
++}
++
++// Answer is the body of the 201 answer and of the event "replacement.sent".
++type Answer struct {
++	ID string `json:"id"`
++}
++
++// NewService wires POST /replacements and Service.Recover.
++func NewService(deps platform.Dependencies) platform.Service {
++	inventory := newDownstream(deps.Clock)
++	carrier := newDownstream(deps.Clock)
++	catalogue := newDownstream(deps.Clock)
++	provider := newDownstream(deps.Clock)
++
++	steps := []saga.Step{
++		{
++			Name: stepReserve,
++			Do: func(ctx context.Context, st *saga.State) error {
++				var request Request
++				if err := st.Get("input", &request); err != nil {
++					return err
++				}
++				var reservation platform.Reservation
++				err := inventory.do(ctx, func(callCtx context.Context) error {
++					var callErr error
++					reservation, callErr = deps.Inventory.Reserve(callCtx, stepKey(st, stepReserve), request.SKU, request.Quantity)
++					return callErr
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("reservation", reservation)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var reservation platform.Reservation
++				if err := st.Get("reservation", &reservation); err != nil {
++					return nil
++				}
++				return inventory.undo(ctx, func(callCtx context.Context) error {
++					return deps.Inventory.Release(callCtx, reservation.ID)
++				})
++			},
++		},
++		{
++			Name: stepLabel,
++			Do: func(ctx context.Context, st *saga.State) error {
++				var request Request
++				if err := st.Get("input", &request); err != nil {
++					return err
++				}
++				var label platform.Label
++				err := carrier.do(ctx, func(callCtx context.Context) error {
++					var callErr error
++					label, callErr = deps.Carrier.Label(callCtx, stepKey(st, stepLabel), request.Address)
++					return callErr
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("label", label)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var label platform.Label
++				if err := st.Get("label", &label); err != nil {
++					return nil
++				}
++				return carrier.undo(ctx, func(callCtx context.Context) error {
++					return deps.Carrier.Cancel(callCtx, label.ID)
++				})
++			},
++		},
++		{
++			Name: stepPrice,
++			Do: func(ctx context.Context, st *saga.State) error {
++				var request Request
++				if err := st.Get("input", &request); err != nil {
++					return err
++				}
++				var price platform.Money
++				err := catalogue.do(ctx, func(callCtx context.Context) error {
++					var callErr error
++					price, callErr = deps.Catalogue.Price(callCtx, request.SKU)
++					return callErr
++				})
++				if err != nil {
++					return err
++				}
++				total := platform.Money{Amount: price.Amount * int64(request.Quantity), Currency: price.Currency}
++				return st.Set("total", total)
++			},
++		},
++		{
++			Name:  stepCapture,
++			After: []string{stepPrice, stepReserve, stepLabel},
++			Do: func(ctx context.Context, st *saga.State) error {
++				var total platform.Money
++				if err := st.Get("total", &total); err != nil {
++					return err
++				}
++				var receipt platform.Receipt
++				err := provider.do(ctx, func(callCtx context.Context) error {
++					var callErr error
++					receipt, callErr = deps.Provider.Capture(callCtx, stepKey(st, stepCapture), total)
++					return callErr
++				})
++				if err != nil {
++					return err
++				}
++				return st.Set("receipt", receipt)
++			},
++			Undo: func(ctx context.Context, st *saga.State) error {
++				var total platform.Money
++				if err := st.Get("total", &total); err != nil {
++					return nil
++				}
++				return provider.undo(ctx, func(callCtx context.Context) error {
++					_, callErr := deps.Provider.Refund(callCtx, stepKey(st, stepCapture), total)
++					return callErr
++				})
++			},
++		},
++	}
++
++	runner, err := saga.NewRunner(deps, saga.Config{
++		Name:         sagaName,
++		Budget:       budget,
++		UndoRetries:  1, // downstream.undo makes the attempts
++		ResultStatus: http.StatusCreated,
++		BuildResult: func(tx platform.Tx, st *saga.State) (int, any, error) {
++			answer := Answer{ID: st.SagaID()}
++
++			// Another run of this saga (a recovery next to a late request) already wrote the row and the event.
++			var sent Replacement
++			_, err := tx.Get(table, answer.ID, &sent)
++			if err == nil {
++				return http.StatusCreated, answer, nil
++			}
++			if !errors.Is(err, platform.ErrNotFound) {
++				return 0, nil, err
++			}
++
++			// A last step that ends after the deadline is undone like every other finished step.
++			var deadline time.Time
++			if err := st.Get("deadline", &deadline); err == nil && !deps.Clock.Now().Before(deadline) {
++				return 0, nil, platform.ErrTimeout
++			}
++
++			var request Request
++			if err := st.Get("input", &request); err != nil {
++				return 0, nil, err
++			}
++			replacement := Replacement{ID: answer.ID, SKU: request.SKU, Quantity: request.Quantity, Address: request.Address}
++			var reservation platform.Reservation
++			var label platform.Label
++			var receipt platform.Receipt
++			_ = st.Get("ownerId", &replacement.OwnerID)
++			_ = st.Get("total", &replacement.Total)
++			_ = st.Get("reservation", &reservation)
++			_ = st.Get("label", &label)
++			_ = st.Get("receipt", &receipt)
++			replacement.ReservationID = reservation.ID
++			replacement.LabelID = label.ID
++			replacement.ReceiptID = receipt.ID
++
++			if _, err := tx.Put(table, replacement.ID, replacement, platform.Any); err != nil {
++				return 0, nil, err
++			}
++			payload, err := json.Marshal(answer)
++			if err != nil {
++				return 0, nil, err
++			}
++			tx.Publish(sentTopic, platform.Message{
++				ID:      sentTopic + ":" + answer.ID,
++				Body:    payload,
++				TraceID: st.TraceID(),
++			})
++			return http.StatusCreated, answer, nil
++		},
++	}, steps)
++	if err != nil {
++		panic(err)
++	}
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("POST /replacements", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, sendEvent)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, sendEvent, "customer") {
++			return
++		}
++
++		var request Request
++		raw, err := httpkit.ReadJSON(r, &request)
++		if err == nil {
++			err = validate(request)
++		}
++		key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++		if err == nil && key == "" {
++			err = platform.FieldError{Field: "Idempotency-Key", Message: "required"}
++		}
++		if err != nil {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, sendEvent, caller.Tenant, status, nil)
++			return
++		}
++
++		id := replacementID(caller.Tenant, key)
++		status, body, replayed, err := runner.Execute(ctx, caller.Tenant, id, key, idempotency.HashBody(raw), map[string]any{
++			"input":    request,
++			"ownerId":  caller.UserID,
++			"deadline": deps.Clock.Now().Add(budget),
++		})
++		if err != nil {
++			if errors.Is(err, platform.ErrRejected) {
++				status = http.StatusUnprocessableEntity
++				platform.WriteError(w, status, "the replacement was refused")
++			} else {
++				status = httpkit.WriteError(w, err)
++			}
++			httpkit.LogOutcome(ctx, deps.Logger, sendEvent, caller.Tenant, status, map[string]any{"replacementId": id})
++			return
++		}
++		httpkit.WriteRawJSON(w, status, body)
++		httpkit.LogOutcome(ctx, deps.Logger, sendEvent, caller.Tenant, status, map[string]any{"replacementId": id, "replayed": replayed})
++	})
++
++	return platform.Service{
++		HTTP:    mux,
++		Recover: runner.Recover,
++	}
++}
++
++// replacementID gives the saga of one tenant's Idempotency-Key its id. The same key always gives the same saga,
++// and two tenants that use the same key get two ids.
++func replacementID(tenant string, key string) string {
++	sum := sha256.Sum256([]byte(tenant + "\x00" + key))
++	return "rpl-" + hex.EncodeToString(sum[:16])
++}
++
++// stepKey is the idempotency key a step gives its service. It is the same each time the step runs again.
++func stepKey(st *saga.State, step string) string {
++	return st.SagaID() + ":" + step
++}
++
++func validate(request Request) error {
++	if strings.TrimSpace(request.SKU) == "" {
++		return platform.FieldError{Field: "sku", Message: "required"}
++	}
++	if request.Quantity < minQuantity || request.Quantity > maxQuantity {
++		return platform.FieldError{Field: "quantity", Message: "must be from 1 to 9"}
++	}
++	if strings.TrimSpace(request.Address.Line1) == "" {
++		return platform.FieldError{Field: "address.line1", Message: "required"}
++	}
++	if strings.TrimSpace(request.Address.Country) == "" {
++		return platform.FieldError{Field: "address.country", Message: "required"}
++	}
++	return nil
++}
+diff --git a/arms/a/features/send-replacement/replacement_test.go b/arms/a/features/send-replacement/replacement_test.go
+new file mode 100644
+index 0000000..29a7152
+--- /dev/null
++++ b/arms/a/features/send-replacement/replacement_test.go
+@@ -0,0 +1,891 @@
++package sendreplacement
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"slices"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++const sampleBody = `{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","city":"Berlin","postalCode":"10115","country":"DE"}}`
++
++func send(svc platform.Service, token string, key string, body string) *httptest.ResponseRecorder {
++	request := httptest.NewRequest(http.MethodPost, "/replacements", strings.NewReader(body))
++	if token != "" {
++		request.Header.Set("Authorization", "Bearer "+token)
++	}
++	if key != "" {
++		request.Header.Set("Idempotency-Key", key)
++	}
++	recorder := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(recorder, request)
++	return recorder
++}
++
++func answerID(t *testing.T, recorder *httptest.ResponseRecorder) string {
++	t.Helper()
++	var answer Answer
++	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || answer.ID == "" {
++		t.Fatalf("no id in the answer %d %s", recorder.Code, recorder.Body.String())
++	}
++	return answer.ID
++}
++
++func keysOf(script *memory.Script, operation string) []string {
++	var keys []string
++	for _, call := range append([]memory.Call(nil), script.Calls...) {
++		if call.Operation == operation {
++			keys = append(keys, call.Key)
++		}
++	}
++	return keys
++}
++
++// probe watches the calls to the services: before runs ahead of a call, after runs when it returned, and order
++// holds the operations that succeeded, in the order they returned.
++type probe struct {
++	mutex  sync.Mutex
++	order  []string
++	ended  map[string]chan struct{}
++	before func(ctx context.Context, operation string)
++	after  func(operation string)
++}
++
++func newProbe() *probe {
++	ended := map[string]chan struct{}{}
++	for _, operation := range []string{"reserve", "label", "price", "capture"} {
++		ended[operation] = make(chan struct{})
++	}
++	return &probe{ended: ended}
++}
++
++func (p *probe) enter(ctx context.Context, operation string) {
++	if p.before != nil {
++		p.before(ctx, operation)
++	}
++}
++
++func (p *probe) leave(operation string, err error) {
++	if err == nil {
++		p.mutex.Lock()
++		p.order = append(p.order, operation)
++		if done, ok := p.ended[operation]; ok {
++			select {
++			case <-done:
++			default:
++				close(done)
++			}
++		}
++		p.mutex.Unlock()
++	}
++	if p.after != nil {
++		p.after(operation)
++	}
++}
++
++func (p *probe) waitFor(t *testing.T, operation string) {
++	select {
++	case <-p.ended[operation]:
++	case <-time.After(5 * time.Second):
++		t.Errorf("%s did not end", operation)
++	}
++}
++
++func (p *probe) seen() []string {
++	p.mutex.Lock()
++	defer p.mutex.Unlock()
++	return append([]string(nil), p.order...)
++}
++
++type probedInventory struct {
++	platform.Inventory
++	probe *probe
++}
++
++func (inventory probedInventory) Reserve(ctx context.Context, key string, sku string, quantity int) (platform.Reservation, error) {
++	inventory.probe.enter(ctx, "reserve")
++	reservation, err := inventory.Inventory.Reserve(ctx, key, sku, quantity)
++	inventory.probe.leave("reserve", err)
++	return reservation, err
++}
++
++func (inventory probedInventory) Release(ctx context.Context, id string) error {
++	inventory.probe.enter(ctx, "release")
++	err := inventory.Inventory.Release(ctx, id)
++	inventory.probe.leave("release", err)
++	return err
++}
++
++type probedCarrier struct {
++	platform.Carrier
++	probe *probe
++}
++
++func (carrier probedCarrier) Label(ctx context.Context, key string, address platform.Address) (platform.Label, error) {
++	carrier.probe.enter(ctx, "label")
++	label, err := carrier.Carrier.Label(ctx, key, address)
++	carrier.probe.leave("label", err)
++	return label, err
++}
++
++func (carrier probedCarrier) Cancel(ctx context.Context, id string) error {
++	carrier.probe.enter(ctx, "cancel")
++	err := carrier.Carrier.Cancel(ctx, id)
++	carrier.probe.leave("cancel", err)
++	return err
++}
++
++type probedCatalogue struct {
++	platform.Catalogue
++	probe *probe
++}
++
++func (catalogue probedCatalogue) Price(ctx context.Context, sku string) (platform.Money, error) {
++	catalogue.probe.enter(ctx, "price")
++	price, err := catalogue.Catalogue.Price(ctx, sku)
++	catalogue.probe.leave("price", err)
++	return price, err
++}
++
++type probedProvider struct {
++	platform.Provider
++	probe *probe
++}
++
++func (provider probedProvider) Capture(ctx context.Context, key string, amount platform.Money) (platform.Receipt, error) {
++	provider.probe.enter(ctx, "capture")
++	receipt, err := provider.Provider.Capture(ctx, key, amount)
++	provider.probe.leave("capture", err)
++	return receipt, err
++}
++
++func (provider probedProvider) Refund(ctx context.Context, key string, amount platform.Money) (platform.Receipt, error) {
++	provider.probe.enter(ctx, "refund")
++	receipt, err := provider.Provider.Refund(ctx, key, amount)
++	provider.probe.leave("refund", err)
++	return receipt, err
++}
++
++func probed(world *memory.World, p *probe) platform.Dependencies {
++	deps := world.Dependencies()
++	deps.Inventory = probedInventory{deps.Inventory, p}
++	deps.Carrier = probedCarrier{deps.Carrier, p}
++	deps.Catalogue = probedCatalogue{deps.Catalogue, p}
++	deps.Provider = probedProvider{deps.Provider, p}
++	return deps
++}
++
++func undone(world *memory.World) [3]int {
++	return [3]int{world.Inventory.Count("release", ""), world.Carrier.Count("cancel", ""), world.Provider.Count("refund", "")}
++}
++
++func assertNothingSent(t *testing.T, world *memory.World) {
++	t.Helper()
++	if rows, events := world.Store.Count(table), len(world.Queue.On(sentTopic)); rows != 0 || events != 0 {
++		t.Fatalf("expected no row and no event, got %d rows and %d events", rows, events)
++	}
++}
++
++func TestSendsAReplacement(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	request := httptest.NewRequest(http.MethodPost, "/replacements", strings.NewReader(sampleBody))
++	request.Header.Set("Authorization", "Bearer token-ana")
++	request.Header.Set("Idempotency-Key", "key-1")
++	request.Header.Set(platform.TraceHeader, "trace-1")
++	recorder := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(recorder, request)
++
++	if recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	if recorder.Header().Get(platform.TraceHeader) != "trace-1" {
++		t.Fatalf("the answer does not carry the trace id")
++	}
++	id := answerID(t, recorder)
++
++	var row Replacement
++	if _, found := world.Store.Read(table, "acme|"+id, &row); !found {
++		t.Fatalf("no row for %s under the tenant", id)
++	}
++	if row.ID != id || row.SKU != "sku-1" || row.Quantity != 2 || row.OwnerID != "ana" || row.Total.Amount != 3998 {
++		t.Fatalf("unexpected row %+v", row)
++	}
++
++	events := world.Queue.On(sentTopic)
++	if len(events) != 1 || events[0].Tenant != "acme" || events[0].TraceID != "trace-1" {
++		t.Fatalf("expected one event with the tenant and the trace, got %+v", events)
++	}
++	var event Answer
++	if err := json.Unmarshal(events[0].Body, &event); err != nil || event.ID != id {
++		t.Fatalf("unexpected event body %s", events[0].Body)
++	}
++
++	for operation, script := range map[string]*memory.Script{
++		"reserve": &world.Inventory.Script, "label": &world.Carrier.Script, "capture": &world.Provider.Script,
++	} {
++		if keys := keysOf(script, operation); len(keys) != 1 || keys[0] != id+":"+operation {
++			t.Fatalf("%s: expected one call with the step's key, got %v", operation, keys)
++		}
++		if script.Calls[0].TraceID != "trace-1" {
++			t.Fatalf("%s: the call does not carry the trace id", operation)
++		}
++	}
++	if world.Catalogue.Prices.Count("price", "sku-1") != 1 {
++		t.Fatalf("expected one price call")
++	}
++	if got := undone(world); got != [3]int{} {
++		t.Fatalf("expected no undo, got %v", got)
++	}
++
++	if len(world.Logger.Lines) != 1 {
++		t.Fatalf("expected one log line, got %d", len(world.Logger.Lines))
++	}
++	line := world.Logger.Lines[0]
++	if line.TraceID != "trace-1" || line.Fields["tenant"] != "acme" || line.Fields["status"] != http.StatusCreated {
++		t.Fatalf("unexpected log line %+v", line)
++	}
++}
++
++func TestRejectsABadRequest(t *testing.T) {
++	cases := map[string]struct{ key, body string }{
++		"no idempotency key":  {"", sampleBody},
++		"not json":            {"k", `{"sku":`},
++		"empty body":          {"k", ``},
++		"an array":            {"k", `[]`},
++		"sku of wrong type":   {"k", `{"sku":7,"quantity":2,"address":{"line1":"Main 1","country":"DE"}}`},
++		"quantity as string":  {"k", `{"sku":"sku-1","quantity":"2","address":{"line1":"Main 1","country":"DE"}}`},
++		"quantity as decimal": {"k", `{"sku":"sku-1","quantity":1.5,"address":{"line1":"Main 1","country":"DE"}}`},
++		"address as string":   {"k", `{"sku":"sku-1","quantity":2,"address":"Main 1"}`},
++		"empty sku":           {"k", `{"sku":"","quantity":2,"address":{"line1":"Main 1","country":"DE"}}`},
++		"quantity 0":          {"k", `{"sku":"sku-1","quantity":0,"address":{"line1":"Main 1","country":"DE"}}`},
++		"quantity 10":         {"k", `{"sku":"sku-1","quantity":10,"address":{"line1":"Main 1","country":"DE"}}`},
++		"no address":          {"k", `{"sku":"sku-1","quantity":2}`},
++		"empty line1":         {"k", `{"sku":"sku-1","quantity":2,"address":{"line1":"","country":"DE"}}`},
++		"empty country":       {"k", `{"sku":"sku-1","quantity":2,"address":{"line1":"Main 1","country":""}}`},
++	}
++	for name, each := range cases {
++		t.Run(name, func(t *testing.T) {
++			world := memory.NewWorld()
++			svc := NewService(world.Dependencies())
++			recorder := send(svc, "token-ana", each.key, each.body)
++			if recorder.Code != http.StatusBadRequest {
++				t.Fatalf("expected 400, got %d %s", recorder.Code, recorder.Body.String())
++			}
++			var answer map[string]string
++			if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || answer["error"] == "" {
++				t.Fatalf("expected a JSON error, got %s", recorder.Body.String())
++			}
++			if calls := len(world.Inventory.Calls) + len(world.Carrier.Calls) + len(world.Provider.Calls); calls != 0 {
++				t.Fatalf("a bad request reached a service")
++			}
++			if len(world.Logger.Lines) != 1 || world.Logger.Lines[0].Fields["tenant"] != "acme" {
++				t.Fatalf("expected one log line with the tenant, got %+v", world.Logger.Lines)
++			}
++		})
++	}
++
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++	for _, quantity := range []string{"1", "9"} {
++		body := `{"sku":"sku-1","quantity":` + quantity + `,"address":{"line1":"Main 1","country":"DE"}}`
++		if recorder := send(svc, "token-ana", "edge-"+quantity, body); recorder.Code != http.StatusCreated {
++			t.Fatalf("quantity %s: expected 201, got %d %s", quantity, recorder.Code, recorder.Body.String())
++		}
++	}
++}
++
++func TestNeedsACustomer(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	if recorder := send(svc, "", "k", sampleBody); recorder.Code != http.StatusUnauthorized {
++		t.Fatalf("no token: expected 401, got %d", recorder.Code)
++	}
++	if recorder := send(svc, "token-unknown", "k", sampleBody); recorder.Code != http.StatusUnauthorized {
++		t.Fatalf("unknown token: expected 401, got %d", recorder.Code)
++	}
++	if recorder := send(svc, "token-support", "k", sampleBody); recorder.Code != http.StatusForbidden {
++		t.Fatalf("support: expected 403, got %d", recorder.Code)
++	}
++	if len(world.Inventory.Calls)+len(world.Provider.Calls) != 0 || len(world.Logger.Lines) != 3 {
++		t.Fatalf("expected no call and three log lines, got %d lines", len(world.Logger.Lines))
++	}
++	assertNothingSent(t, world)
++}
++
++func TestTheSameKeyRunsTheReplacementOnce(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	first := send(svc, "token-ana", "key-1", sampleBody)
++	again := send(svc, "token-ana", "key-1", sampleBody)
++	if first.Code != http.StatusCreated || again.Code != http.StatusCreated || first.Body.String() != again.Body.String() {
++		t.Fatalf("expected the first answer twice, got %d %s and %d %s", first.Code, first.Body, again.Code, again.Body)
++	}
++	if world.Provider.Count("capture", "") != 1 || world.Inventory.Count("reserve", "") != 1 || len(world.Queue.On(sentTopic)) != 1 {
++		t.Fatalf("the repeat ran the replacement again")
++	}
++
++	other := `{"sku":"sku-2","quantity":2,"address":{"line1":"Main 1","city":"Berlin","postalCode":"10115","country":"DE"}}`
++	if recorder := send(svc, "token-ana", "key-1", other); recorder.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("another body: expected 422, got %d", recorder.Code)
++	}
++	if world.Provider.Count("capture", "") != 1 {
++		t.Fatalf("the 422 ran the replacement")
++	}
++
++	// Another tenant with the same key has its own saga, with its own step keys.
++	globex := send(svc, "token-carla", "key-1", sampleBody)
++	if globex.Code != http.StatusCreated {
++		t.Fatalf("other tenant: expected 201, got %d %s", globex.Code, globex.Body.String())
++	}
++	if answerID(t, globex) == answerID(t, first) {
++		t.Fatalf("two tenants share a replacement id")
++	}
++	captures := keysOf(&world.Provider.Script, "capture")
++	if len(captures) != 2 || captures[0] == captures[1] {
++		t.Fatalf("expected two captures with two keys, got %v", captures)
++	}
++	if world.Store.Count(table) != 2 {
++		t.Fatalf("expected one row for each tenant, got %d", world.Store.Count(table))
++	}
++	var row Replacement
++	if _, found := world.Store.Read(table, "globex|"+answerID(t, globex), &row); !found {
++		t.Fatalf("the other tenant's row is not under its tenant")
++	}
++}
++
++func TestTheSameKeyAtTheSameMomentRunsOnce(t *testing.T) {
++	world := memory.NewWorld()
++	svc := NewService(world.Dependencies())
++
++	const clients = 8
++	bodies := make([]string, clients)
++	codes := make([]int, clients)
++	var group sync.WaitGroup
++	for index := range clients {
++		group.Add(1)
++		go func() {
++			defer group.Done()
++			recorder := send(svc, "token-ana", "key-1", sampleBody)
++			codes[index], bodies[index] = recorder.Code, recorder.Body.String()
++		}()
++	}
++	group.Wait()
++
++	for index := range clients {
++		if codes[index] != http.StatusCreated || bodies[index] != bodies[0] {
++			t.Fatalf("client %d: got %d %s, the first got %s", index, codes[index], bodies[index], bodies[0])
++		}
++	}
++	if world.Provider.Count("capture", "") != 1 || world.Inventory.Count("reserve", "") != 1 || world.Carrier.Count("label", "") != 1 {
++		t.Fatalf("expected each step once")
++	}
++	if world.Store.Count(table) != 1 || len(world.Queue.On(sentTopic)) != 1 {
++		t.Fatalf("expected one row and one event")
++	}
++}
++
++func TestTheFirstStepsRunInParallel(t *testing.T) {
++	world := memory.NewWorld()
++	p := newProbe()
++	var started sync.WaitGroup
++	started.Add(3)
++	all := make(chan struct{})
++	go func() { started.Wait(); close(all) }()
++	p.before = func(_ context.Context, operation string) {
++		switch operation {
++		case "reserve", "label", "price":
++			started.Done()
++			select {
++			case <-all:
++			case <-time.After(5 * time.Second):
++				t.Errorf("%s ran without the two other first steps", operation)
++			}
++		case "capture":
++			if seen := p.seen(); len(seen) != 3 {
++				t.Errorf("capture started after %v", seen)
++			}
++		}
++	}
++	svc := NewService(probed(world, p))
++
++	if recorder := send(svc, "token-ana", "key-1", sampleBody); recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", recorder.Code, recorder.Body.String())
++	}
++}
++
++func TestAFailedStepUndoesTheFinishedSteps(t *testing.T) {
++	type failure struct {
++		break_ func(world *memory.World, err error)
++		calls  func(world *memory.World) int
++		undone [3]int // release, cancel, refund
++	}
++	failures := map[string]failure{
++		"reserve": {
++			func(world *memory.World, err error) { world.Inventory.Always = err },
++			func(world *memory.World) int { return world.Inventory.Count("reserve", "") },
++			[3]int{0, 1, 0},
++		},
++		"label": {
++			func(world *memory.World, err error) { world.Carrier.Always = err },
++			func(world *memory.World) int { return world.Carrier.Count("label", "") },
++			[3]int{1, 0, 0},
++		},
++		"price": {
++			func(world *memory.World, err error) { world.Catalogue.Prices.Always = err },
++			func(world *memory.World) int { return world.Catalogue.Prices.Count("price", "") },
++			[3]int{1, 1, 0},
++		},
++		"capture": {
++			func(world *memory.World, err error) { world.Provider.Always = err },
++			func(world *memory.World) int { return world.Provider.Count("capture", "") },
++			[3]int{1, 1, 0},
++		},
++	}
++	kinds := map[string]struct {
++		err      error
++		status   int
++		attempts int
++	}{
++		"rejected":    {platform.ErrRejected, http.StatusUnprocessableEntity, 1},
++		"unavailable": {platform.ErrUnavailable, http.StatusServiceUnavailable, 2},
++		"timeout":     {platform.ErrTimeout, http.StatusServiceUnavailable, 2},
++	}
++	for step, failing := range failures {
++		for kind, expected := range kinds {
++			t.Run(step+" "+kind, func(t *testing.T) {
++				world := memory.NewWorld()
++				failing.break_(world, expected.err)
++				svc := NewService(world.Dependencies())
++
++				recorder := send(svc, "token-ana", "key-1", sampleBody)
++				if recorder.Code != expected.status {
++					t.Fatalf("expected %d, got %d %s", expected.status, recorder.Code, recorder.Body.String())
++				}
++				var answer map[string]string
++				if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || answer["error"] == "" {
++					t.Fatalf("expected a JSON error, got %s", recorder.Body.String())
++				}
++				if strings.Contains(recorder.Body.String(), "downstream") {
++					t.Fatalf("the answer holds the internal message: %s", recorder.Body.String())
++				}
++				if got := failing.calls(world); got != expected.attempts {
++					t.Fatalf("expected %d attempts, got %d", expected.attempts, got)
++				}
++				if got := undone(world); got != failing.undone {
++					t.Fatalf("expected undos (release, cancel, refund) %v, got %v", failing.undone, got)
++				}
++				if step != "capture" && world.Provider.Count("capture", "") != 0 {
++					t.Fatalf("capture started after a failed step")
++				}
++				assertNothingSent(t, world)
++
++				sleeps := world.Clock.Sleeps
++				if len(sleeps) != expected.attempts-1 {
++					t.Fatalf("expected %d waits, got %v", expected.attempts-1, sleeps)
++				}
++				for _, sleep := range sleeps {
++					if sleep < firstWait || sleep > firstWait+firstWait/2 {
++						t.Fatalf("expected a wait from 200 ms to 300 ms, got %v", sleep)
++					}
++				}
++
++				// The repeat gets the saga's answer, and nothing runs again.
++				again := send(svc, "token-ana", "key-1", sampleBody)
++				if again.Code != expected.status || failing.calls(world) != expected.attempts || undone(world) != failing.undone {
++					t.Fatalf("the repeat got %d and ran the saga again", again.Code)
++				}
++			})
++		}
++	}
++}
++
++func TestARetryUsesTheSameStepKey(t *testing.T) {
++	world := memory.NewWorld()
++	world.Inventory.Errors = []error{platform.ErrUnavailable}
++	world.Provider.Errors = []error{platform.ErrTimeout}
++	svc := NewService(world.Dependencies())
++
++	recorder := send(svc, "token-ana", "key-1", sampleBody)
++	if recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	for operation, script := range map[string]*memory.Script{"reserve": &world.Inventory.Script, "capture": &world.Provider.Script} {
++		if keys := keysOf(script, operation); len(keys) != 2 || keys[0] != keys[1] {
++			t.Fatalf("%s: expected two attempts with one key, got %v", operation, keys)
++		}
++	}
++	if len(world.Clock.Sleeps) != 2 {
++		t.Fatalf("expected two waits, got %v", world.Clock.Sleeps)
++	}
++	if got := undone(world); got != [3]int{} {
++		t.Fatalf("expected no undo, got %v", got)
++	}
++}
++
++func TestAnOpenBreakerFailsTheCallAtOnce(t *testing.T) {
++	world := memory.NewWorld()
++	service := newDownstream(world.Clock)
++	calls := 0
++	for range 2 {
++		_ = service.run(t.Context(), time.Time{}, false, func(context.Context) error {
++			calls++
++			return platform.ErrUnavailable
++		})
++	}
++	if calls != 4 {
++		t.Fatalf("expected 2 attempts for each call, got %d in total", calls)
++	}
++	err := service.run(t.Context(), time.Time{}, false, func(context.Context) error {
++		calls++
++		return nil
++	})
++	if calls != 4 || err == nil {
++		t.Fatalf("expected the open breaker to stop the call, got %v after %d calls", err, calls)
++	}
++}
++
++func TestTheFinalWriteFailureUndoesInReverseOrder(t *testing.T) {
++	world := memory.NewWorld()
++	world.Store.FailWrites(table, true)
++	p := newProbe()
++	p.before = func(_ context.Context, operation string) {
++		// reserve ends first, then price, then label.
++		switch operation {
++		case "price":
++			p.waitFor(t, "reserve")
++			time.Sleep(20 * time.Millisecond)
++		case "label":
++			p.waitFor(t, "price")
++			time.Sleep(20 * time.Millisecond)
++		}
++	}
++	svc := NewService(probed(world, p))
++
++	recorder := send(svc, "token-ana", "key-1", sampleBody)
++	if recorder.Code < http.StatusInternalServerError {
++		t.Fatalf("expected 500 or more, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	expected := []string{"reserve", "price", "label", "capture", "refund", "cancel", "release"}
++	if seen := p.seen(); !slices.Equal(seen, expected) {
++		t.Fatalf("expected %v, got %v", expected, seen)
++	}
++	if strings.Contains(recorder.Body.String(), "store") {
++		t.Fatalf("the answer holds the internal message: %s", recorder.Body.String())
++	}
++	assertNothingSent(t, world)
++
++	refunds, captures := keysOf(&world.Provider.Script, "refund"), keysOf(&world.Provider.Script, "capture")
++	if len(refunds) != 1 || len(captures) != 1 || refunds[0] != captures[0] {
++		t.Fatalf("expected the refund with the capture's key, got %v and %v", refunds, captures)
++	}
++
++	world.Store.FailWrites(table, false)
++	if again := send(svc, "token-ana", "key-1", sampleBody); again.Code < http.StatusInternalServerError {
++		t.Fatalf("the repeat: expected 500 or more, got %d", again.Code)
++	}
++	if got := undone(world); got != [3]int{1, 1, 1} {
++		t.Fatalf("expected each undo once, got %v", got)
++	}
++	assertNothingSent(t, world)
++}
++
++func TestAStoreFailureAtTheStartChangesNothing(t *testing.T) {
++	world := memory.NewWorld()
++	world.Store.FailWrites("sagas", true)
++	svc := NewService(world.Dependencies())
++
++	recorder := send(svc, "token-ana", "key-1", sampleBody)
++	if recorder.Code < http.StatusInternalServerError {
++		t.Fatalf("expected 500 or more, got %d", recorder.Code)
++	}
++	if calls := len(world.Inventory.Calls) + len(world.Carrier.Calls) + len(world.Provider.Calls); calls != 0 {
++		t.Fatalf("a service was called without a stored saga")
++	}
++	assertNothingSent(t, world)
++}
++
++func TestAFailedUndoIsTriedAgain(t *testing.T) {
++	world := memory.NewWorld()
++	world.Inventory.Errors = []error{nil, platform.ErrUnavailable}
++	world.Provider.Always = platform.ErrRejected
++	svc := NewService(world.Dependencies())
++
++	if recorder := send(svc, "token-ana", "key-1", sampleBody); recorder.Code != http.StatusUnprocessableEntity {
++		t.Fatalf("expected 422, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	if world.Inventory.Count("release", "") != 2 || world.Carrier.Count("cancel", "") != 1 {
++		t.Fatalf("expected the release twice and the cancel once, got %v", undone(world))
++	}
++	if world.Provider.Count("capture", "") != 1 {
++		t.Fatalf("a rejected capture was tried again")
++	}
++}
++
++func TestTheDeadlineStopsNewSteps(t *testing.T) {
++	world := memory.NewWorld()
++	p := newProbe()
++	p.before = func(_ context.Context, operation string) {
++		if operation == "price" {
++			p.waitFor(t, "reserve")
++			p.waitFor(t, "label")
++			time.Sleep(20 * time.Millisecond)
++			world.Clock.Advance(6 * time.Second)
++		}
++	}
++	svc := NewService(probed(world, p))
++
++	recorder := send(svc, "token-ana", "key-1", sampleBody)
++	if recorder.Code != http.StatusServiceUnavailable {
++		t.Fatalf("expected 503, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	if world.Provider.Count("capture", "") != 0 {
++		t.Fatalf("capture started after the deadline")
++	}
++	if got := undone(world); got != [3]int{1, 1, 0} {
++		t.Fatalf("expected the release and the cancel, got %v", got)
++	}
++	assertNothingSent(t, world)
++}
++
++func TestNoAttemptStartsAfterTheDeadline(t *testing.T) {
++	world := memory.NewWorld()
++	world.Provider.Always = platform.ErrTimeout
++	p := newProbe()
++	p.before = func(_ context.Context, operation string) {
++		if operation == "capture" {
++			world.Clock.Advance(6 * time.Second)
++		}
++	}
++	svc := NewService(probed(world, p))
++
++	if recorder := send(svc, "token-ana", "key-1", sampleBody); recorder.Code != http.StatusServiceUnavailable {
++		t.Fatalf("expected 503, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	if world.Provider.Count("capture", "") != 1 {
++		t.Fatalf("expected no second attempt after the deadline, got %d", world.Provider.Count("capture", ""))
++	}
++	if got := undone(world); got != [3]int{1, 1, 0} {
++		t.Fatalf("expected the release and the cancel, got %v", got)
++	}
++}
++
++func TestALastStepThatEndsAfterTheDeadlineIsUndone(t *testing.T) {
++	world := memory.NewWorld()
++	p := newProbe()
++	p.before = func(_ context.Context, operation string) {
++		if operation == "capture" {
++			world.Clock.Advance(6 * time.Second)
++		}
++	}
++	svc := NewService(probed(world, p))
++
++	if recorder := send(svc, "token-ana", "key-1", sampleBody); recorder.Code != http.StatusServiceUnavailable {
++		t.Fatalf("expected 503, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	if got := undone(world); got != [3]int{1, 1, 1} {
++		t.Fatalf("expected every step undone, got %v", got)
++	}
++	if seen := p.seen(); len(seen) != 7 || seen[4] != "refund" {
++		t.Fatalf("expected the refund as the first undo, got %v", seen)
++	}
++	assertNothingSent(t, world)
++}
++
++func TestEachCallGetsTheTimeThatIsLeft(t *testing.T) {
++	world := memory.NewWorld()
++	p := newProbe()
++	var mutex sync.Mutex
++	left := map[string]time.Duration{}
++	p.before = func(ctx context.Context, operation string) {
++		deadline, ok := ctx.Deadline()
++		if !ok {
++			t.Errorf("%s: the call has no deadline", operation)
++		}
++		mutex.Lock()
++		left[operation] = time.Until(deadline)
++		mutex.Unlock()
++		if operation == "price" {
++			p.waitFor(t, "reserve")
++			p.waitFor(t, "label")
++			world.Clock.Advance(4 * time.Second)
++		}
++	}
++	svc := NewService(probed(world, p))
++
++	if recorder := send(svc, "token-ana", "key-1", sampleBody); recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	for _, operation := range []string{"reserve", "label", "price"} {
++		if left[operation] > attemptLimit || left[operation] < attemptLimit-time.Second {
++			t.Fatalf("%s: expected about 2 s for the attempt, got %v", operation, left[operation])
++		}
++	}
++	if left["capture"] > time.Second || left["capture"] <= 0 {
++		t.Fatalf("capture: expected the second that is left, got %v", left["capture"])
++	}
++}
++
++func TestTheBreakerOpensAfterFourFailuresInARow(t *testing.T) {
++	world := memory.NewWorld()
++	world.Provider.Always = platform.ErrUnavailable
++	svc := NewService(world.Dependencies())
++
++	for index, captures := range []int{2, 4, 4} {
++		recorder := send(svc, "token-ana", "key-"+string(rune('a'+index)), sampleBody)
++		if recorder.Code != http.StatusServiceUnavailable {
++			t.Fatalf("request %d: expected 503, got %d", index, recorder.Code)
++		}
++		if got := world.Provider.Count("capture", ""); got != captures {
++			t.Fatalf("request %d: expected %d captures, got %d", index, captures, got)
++		}
++	}
++	if got := undone(world); got != [3]int{3, 3, 0} {
++		t.Fatalf("expected each saga undone, got %v", got)
++	}
++
++	// After 60 s one trial call decides: it fails, and the breaker is open again.
++	world.Clock.Advance(breakerOpenFor)
++	send(svc, "token-ana", "key-d", sampleBody)
++	send(svc, "token-ana", "key-e", sampleBody)
++	if got := world.Provider.Count("capture", ""); got != 5 {
++		t.Fatalf("expected one trial call, got %d captures", got)
++	}
++
++	world.Clock.Advance(breakerOpenFor)
++	world.Provider.Always = nil
++	if recorder := send(svc, "token-ana", "key-f", sampleBody); recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201 after the trial call, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	if recorder := send(svc, "token-ana", "key-g", sampleBody); recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201 with the breaker closed, got %d", recorder.Code)
++	}
++}
++
++// crash runs a request on a service that panics when a step's call has returned: the service did the work, and
++// the saga did not store it.
++func crash(t *testing.T, world *memory.World, operation string, token string, key string) {
++	t.Helper()
++	p := newProbe()
++	p.after = func(ended string) {
++		if ended == operation {
++			panic("crash after " + operation)
++		}
++	}
++	svc := NewService(probed(world, p))
++	func() {
++		defer func() {
++			if recover() == nil {
++				t.Errorf("expected the crash")
++			}
++		}()
++		send(svc, token, key, sampleBody)
++	}()
++}
++
++func TestRecoverFinishesACrashedReplacement(t *testing.T) {
++	world := memory.NewWorld()
++	crash(t, world, "capture", "token-ana", "key-1")
++	crash(t, world, "label", "token-carla", "key-1")
++	assertNothingSent(t, world)
++
++	svc := NewService(world.Dependencies())
++	if err := svc.Recover(t.Context()); err != nil {
++		t.Fatalf("Recover: %v", err)
++	}
++	if world.Store.Count(table) != 2 || len(world.Queue.On(sentTopic)) != 2 {
++		t.Fatalf("expected a row and an event in each tenant, got %d rows and %d events", world.Store.Count(table), len(world.Queue.On(sentTopic)))
++	}
++	tenants := map[string]bool{}
++	for _, message := range world.Queue.On(sentTopic) {
++		tenants[message.Tenant] = true
++	}
++	if !tenants["acme"] || !tenants["globex"] {
++		t.Fatalf("expected an event for each tenant, got %v", tenants)
++	}
++
++	// acme's capture ran before the crash and again after it, with one key: the provider charges once.
++	acme := replacementID("acme", "key-1")
++	if world.Provider.Count("capture", acme+":capture") != 2 || world.Provider.Count("capture", "") != 3 {
++		t.Fatalf("expected acme's capture twice with one key, got %v", keysOf(&world.Provider.Script, "capture"))
++	}
++	if world.Inventory.Count("reserve", acme+":reserve") != 1 {
++		t.Fatalf("a finished step ran again")
++	}
++	if got := undone(world); got != [3]int{} {
++		t.Fatalf("expected no undo, got %v", got)
++	}
++
++	calls := len(world.Provider.Calls) + len(world.Inventory.Calls) + len(world.Carrier.Calls)
++	if err := svc.Recover(t.Context()); err != nil {
++		t.Fatalf("second Recover: %v", err)
++	}
++	again := send(svc, "token-ana", "key-1", sampleBody)
++	if again.Code != http.StatusCreated || answerID(t, again) != acme {
++		t.Fatalf("the repeat: expected 201 with %s, got %d %s", acme, again.Code, again.Body.String())
++	}
++	if after := len(world.Provider.Calls) + len(world.Inventory.Calls) + len(world.Carrier.Calls); after != calls {
++		t.Fatalf("the second Recover or the repeat called a service")
++	}
++	if world.Store.Count(table) != 2 || len(world.Queue.On(sentTopic)) != 2 {
++		t.Fatalf("the repeat wrote again")
++	}
++}
++
++func TestRecoverUndoesACrashedReplacementAfterItsDeadline(t *testing.T) {
++	world := memory.NewWorld()
++	crash(t, world, "capture", "token-ana", "key-1")
++	world.Clock.Advance(6 * time.Second)
++
++	svc := NewService(world.Dependencies())
++	if err := svc.Recover(t.Context()); err != nil {
++		t.Fatalf("Recover: %v", err)
++	}
++	if got := undone(world); got != [3]int{1, 1, 0} {
++		t.Fatalf("expected the release and the cancel, got %v", got)
++	}
++	if world.Provider.Count("capture", "") != 1 {
++		t.Fatalf("a step started after the deadline")
++	}
++	assertNothingSent(t, world)
++
++	if err := svc.Recover(t.Context()); err != nil {
++		t.Fatalf("second Recover: %v", err)
++	}
++	again := send(svc, "token-ana", "key-1", sampleBody)
++	if again.Code != http.StatusServiceUnavailable {
++		t.Fatalf("the repeat: expected 503, got %d %s", again.Code, again.Body.String())
++	}
++	if got := undone(world); got != [3]int{1, 1, 0} {
++		t.Fatalf("an undo ran twice: %v", got)
++	}
++}
++
++func TestTheRepeatFinishesACrashedReplacementWithoutRecover(t *testing.T) {
++	world := memory.NewWorld()
++	crash(t, world, "capture", "token-ana", "key-1")
++
++	svc := NewService(world.Dependencies())
++	recorder := send(svc, "token-ana", "key-1", sampleBody)
++	if recorder.Code != http.StatusCreated {
++		t.Fatalf("expected 201, got %d %s", recorder.Code, recorder.Body.String())
++	}
++	captures := keysOf(&world.Provider.Script, "capture")
++	if len(captures) != 2 || captures[0] != captures[1] {
++		t.Fatalf("expected the capture again with the same key, got %v", captures)
++	}
++	if world.Store.Count(table) != 1 || len(world.Queue.On(sentTopic)) != 1 {
++		t.Fatalf("expected one row and one event")
++	}
++}

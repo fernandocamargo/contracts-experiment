@@ -1,0 +1,107 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..fc0f027 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -1,23 +1,96 @@
+-// Package creditstorebalance holds the decisions of the feature credit-store-balance. The build calls them (see REFERENCE.md).
+-// Fill in every function, and keep the signatures.
+ package creditstorebalance
+ 
+ import (
+ 	"context"
+ 	"errors"
++	"reflect"
++	"strings"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+-// Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	eventId  string "json:\"\\\"eventId\\\"\""
++	customer string "json:\"\\\"customer\\\"\""
++	amount   int64  "json:\"\\\"amount\\\"\""
++}
+ 
++// Identify returns the id that recognises a message delivered again, so each message is handled once.
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++	return event.eventId
+ }
+ 
++// Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++	var balance int64
++	if _, err := env.Tx.Get("balances", event.customer, &balance); err != nil {
++		if errors.Is(err, platform.ErrNotFound) {
++
++			_, err = env.Tx.Put("balances", event.customer, event.amount, platform.Absent)
++			return err
++		}
++		return err
++	}
++	balance += event.amount
++	_, err := env.Tx.Put("balances", event.customer, balance, platform.Any)
++	return err
++}
++
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once. Without it: malformed messages, invalid fields, refusals and 4xx errors.
++// Poison decides which failures will never succeed, so the message goes to the dead letter queue at once.
++// Without it, malformed messages, invalid fields, refusals and 4xx factory errors are retried forever.
++func Poison(err error) bool {
++	if err == nil {
++		return false
++	}
++
++	// 1. Field validation errors – always poison.
++	var fe platform.FieldError
++	if errors.As(err, &fe) {
++		return true
++	}
++
++	if err == platform.ErrRejected {
++		return true
++	}
++
++	t := reflect.TypeOf(err)
++	for t != nil && t.Kind() == reflect.Ptr {
++		t = t.Elem()
++	}
++	if t != nil && strings.HasPrefix(t.PkgPath(), "github.com/fernandocamargo/contracts-experiment/checkout/factory") {
++		return true
++	}
++
++	pt := reflect.TypeOf(err)
++	for pt != nil && pt.Kind() == reflect.Ptr {
++		pt = pt.Elem()
++	}
++	if pt != nil && strings.HasPrefix(pt.PkgPath(), "github.com/fernandocamargo/contracts-experiment/checkout/platform") {
++		switch err {
++		case platform.ErrNotFound, platform.ErrConflict:
++
++			return false
++		default:
++			return true
++		}
++	}
++
++	return false
++}
++
++// Transient decides which failures of another service may be retried. Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++// Transient decides which failures of another service may be retried.
++// Without it, only platform.ErrUnavailable and platform.ErrTimeout are.
++func Transient(err error) bool {
++	if err == nil {
++		return false
++	}
++	if errors.Is(err, platform.ErrUnavailable) || errors.Is(err, platform.ErrTimeout) {
++		return true
++	}
++	return false
+ }

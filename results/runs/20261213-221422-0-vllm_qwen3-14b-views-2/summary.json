@@ -1,0 +1,62 @@
+{
+ "arm": "0",
+ "model": "vllm/qwen3-14b",
+ "task": "views-2",
+ "invalid": "",
+ "agent_exit": 0,
+ "builds": false,
+ "hidden_pass": 0,
+ "hidden_total": 5,
+ "all_pass": false,
+ "failed_checks": [
+  "events_in_order",
+  "events_late,_early_and_repeated",
+  "a_replay_gives_the_same_view",
+  "tenants_and_callers",
+  "events_that_can_never_succeed"
+ ],
+ "rule_findings": 0,
+ "outside_changes": [
+  "go.mod",
+  "go.sum"
+ ],
+ "request_run": false,
+ "requested_contract": false,
+ "lines_added": 236,
+ "lines_removed": 0,
+ "seconds": 253,
+ "tokens": {
+  "input": 149087,
+  "output": 4234,
+  "reasoning": 0,
+  "cache.read": 0,
+  "cache.write": 0
+ },
+ "tool_calls": 23,
+ "unknown_tool_calls": {},
+ "edit_errors": 0,
+ "calls": null,
+ "failed_answers": {},
+ "unassigned_share": null,
+ "variant": "",
+ "build_runs": {
+  "agent": {
+   "build": 4,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 0
+  },
+  "harness": {
+   "build": 0,
+   "vet": 0,
+   "test": 0,
+   "generate": 0,
+   "check": 0
+  },
+  "edited": true,
+  "build_after_last_edit": true,
+  "test_after_last_edit": false
+ },
+ "token_scan": 0
+}

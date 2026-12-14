@@ -1,0 +1,2 @@
+# github.com/fernandocamargo/contracts-experiment/checkout/arms/b/features/credit-store-balance
+checkout/arms/b/features/credit-store-balance/contracts.go:30:168: undefined: platform.ErrMalformed

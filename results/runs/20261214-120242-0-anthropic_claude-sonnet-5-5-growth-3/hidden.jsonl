@@ -1,0 +1,12 @@
+{"Time":"2026-12-14T12:03:36.192761+01:00","Action":"start","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck"}
+{"Time":"2026-12-14T12:03:36.640417+01:00","Action":"run","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden"}
+{"Time":"2026-12-14T12:03:36.640596+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden","Output":"=== RUN   TestHidden\n","OutputType":"frame"}
+{"Time":"2026-12-14T12:03:36.646734+01:00","Action":"run","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once"}
+{"Time":"2026-12-14T12:03:36.646777+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Output":"=== RUN   TestHidden/rows_past_their_time_change_once\n","OutputType":"frame"}
+{"Time":"2026-12-14T12:03:36.648566+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Output":"--- PASS: TestHidden/rows_past_their_time_change_once (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-14T12:03:36.648592+01:00","Action":"pass","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden/rows_past_their_time_change_once","Elapsed":0}
+{"Time":"2026-12-14T12:03:36.648615+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden","Output":"--- PASS: TestHidden (0.01s)\n","OutputType":"frame"}
+{"Time":"2026-12-14T12:03:36.648636+01:00","Action":"pass","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Test":"TestHidden","Elapsed":0.01}
+{"Time":"2026-12-14T12:03:36.648673+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-14T12:03:37.655784+01:00","Action":"output","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Output":"ok  \tgithub.com/fernandocamargo/contracts-experiment/checkout/zzcheck\t1.463s\n"}
+{"Time":"2026-12-14T12:03:37.655845+01:00","Action":"pass","Package":"github.com/fernandocamargo/contracts-experiment/checkout/zzcheck","Elapsed":1.463}

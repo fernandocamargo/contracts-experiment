@@ -1,0 +1,12 @@
+{
+  "variant": "",
+  "status": "model call budget exhausted",
+  "calls": 250,
+  "failed_answers": {
+    "refused": 250
+  },
+  "unassigned_share": 0,
+  "edit_errors": 0,
+  "repeated_helpers": 0,
+  "findings": null
+}

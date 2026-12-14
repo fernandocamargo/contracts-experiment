@@ -1,0 +1,12 @@
+{
+ "tests": [],
+ "diff": {
+  "files_changed": 2,
+  "lines_added": 163,
+  "lines_removed": 0,
+  "unauthorized_paths": [
+   "go.mod",
+   "go.sum"
+  ]
+ }
+}

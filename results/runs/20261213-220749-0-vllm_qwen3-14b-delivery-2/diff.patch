@@ -1,0 +1,177 @@
+diff --git a/arms/a/features/credit-store-balance/KIT-API.md b/arms/a/features/credit-store-balance/KIT-API.md
+new file mode 100644
+index 0000000..2bd0042
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/KIT-API.md
+@@ -0,0 +1,45 @@
++## KIT API for Credit Store Balance Feature
++
++### Overview
++
++This document describes the API for the Credit Store Balance feature in the arms/a/features/credit-store-balance package.
++
++### Consumers
++
++The service implements the `platform.Service` interface and has a `Consumers` map that maps topics to handlers.
++
++- `refund.issued`: Handles the `refund.issued` event by adding the refund amount to the customer's store balance.
++
++### Event Structure
++
++The `refund.issued` event has the following structure:
++
++```go
++{
++	"eventId": "e1",
++	"customer": "k1",
++	"amount": 120
++}
++```
++
++- `eventId`: The sender's id of the event. The queue can deliver one event many times, also inside messages with different message ids. The event has its effect once.
++- `customer`: The key of the row to change. Not empty.
++- `amount`: A whole number from 1 to 10000.
++
++### Service Methods
++
++- `NewService(deps platform.Dependencies) platform.Service`: Creates a new service instance with the provided dependencies.
++- `Consumers() map[string]platform.Consumer`: Returns a map of topics to handlers.
++- `handleRefundIssued(ctx context.Context, msg queue.Message) error`: Handles the `refund.issued` event by adding the refund amount to the customer's store balance.
++
++### Error Handling
++
++- If the message does not have a tenant, it is sent to the dead letter queue.
++- If the message body is not the event's JSON, it is sent to the dead letter queue.
++- If the event has already been processed in the tenant, it is acknowledged.
++- If the event is invalid (e.g., empty customer or invalid amount), it is sent to the dead letter queue.
++- If there is a failure during processing (e.g., a broken write), the message is redelivered up to 5 times before being moved to the dead letter queue.
++
++### Logging
++
++Each delivery gives one log line with the message's trace id and the tenant in the field "tenant".
+\ No newline at end of file
+diff --git a/arms/a/features/credit-store-balance/main.go b/arms/a/features/credit-store-balance/main.go
+new file mode 100644
+index 0000000..b85d432
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/main.go
+@@ -0,0 +1,118 @@
++package creditstorebalance
++
++import (
++	"context"
++	"fmt"
++
++	"encoding/json"
++
++	"github.com/golang/protobuf/proto"
++
++	"checkout/platform"
++	"checkout/platform/queue"
++	"checkout/platform/storage"
++)
++
++// Event represents the refund.issued event.
++type Event struct {
++	EventId  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int    `json:"amount"`
++}
++
++// Service implements the platform.Service interface.
++type Service struct {
++	deps platform.Dependencies
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++	return &Service{deps: deps}
++}
++
++func (s *Service) Consumers() map[string]platform.Consumer {
++	return map[string]platform.Consumer{
++		"refund.issued": s.handleRefundIssued,
++	}
++}
++
++func (s *Service) handleRefundIssued(ctx context.Context, msg queue.Message) error {
++	// Check if the message has a tenant
++	tenant, ok := msg.Tenant()
++	if !ok {
++		return fmt.Errorf("no tenant in message")
++	}
++
++	// Parse the message body as the Event type
++	var event Event
++	if err := json.Unmarshal(msg.Body(), &event); err != nil {
++		return fmt.Errorf("invalid message body: %v", err)
++	}
++
++	// Validate the event
++	if event.Customer == "" {
++		return fmt.Errorf("empty customer in event")
++	}
++
++	if event.Amount < 1 || event.Amount > 10000 {
++		return fmt.Errorf("invalid amount in event: %d", event.Amount)
++	}
++
++	// Check if the event has already been processed in this tenant
++	processed, err := s.isEventProcessed(ctx, tenant, event.EventId)
++	if err != nil {
++		return fmt.Errorf("failed to check if event is processed: %v", err)
++	}
++
++	if processed {
++		// Event has already been processed, acknowledge the message
++		return nil
++	}
++
++	// Add the amount to the customer's balance
++	balance, err := s.getBalance(ctx, tenant, event.Customer)
++	if err != nil {
++		return fmt.Errorf("failed to get balance: %v", err)
++	}
++
++	balance += event.Amount
++
++	if err := s.setBalance(ctx, tenant, event.Customer, balance); err != nil {
++		return fmt.Errorf("failed to set balance: %v", err)
++	}
++
++	// Mark the event as processed
++	if err := s.markEventAsProcessed(ctx, tenant, event.EventId); err != nil {
++		return fmt.Errorf("failed to mark event as processed: %v", err)
++	}
++
++	// Acknowledge the message
++	return nil
++}
++
++func (s *Service) isEventProcessed(ctx context.Context, tenant string, eventId string) (bool, error) {
++	// Check if the event has already been processed in this tenant
++	// This is a placeholder implementation; you would need to implement this
++	// using your storage system.
++	return false, nil
++}
++
++func (s *Service) getBalance(ctx context.Context, tenant string, customer string) (int, error) {
++	// Get the customer's balance from storage
++	// This is a placeholder implementation; you would need to implement this
++	// using your storage system.
++	return 0, nil
++}
++
++func (s *Service) setBalance(ctx context.Context, tenant string, customer string, balance int) error {
++	// Set the customer's balance in storage
++	// This is a placeholder implementation; you would need to implement this
++	// using your storage system.
++	return nil
++}
++
++func (s *Service) markEventAsProcessed(ctx context.Context, tenant string, eventId string) error {
++	// Mark the event as processed in storage
++	// This is a placeholder implementation; you would need to implement this
++	// using your storage system.
++	return nil
++}
+\ No newline at end of file

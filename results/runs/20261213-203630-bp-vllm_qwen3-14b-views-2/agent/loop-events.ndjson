@@ -1,0 +1,8 @@
+{"ts_ms": 1797194192568, "event": "run_start", "way": "B+", "model": "vllm/qwen3-14b", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797194192630, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3600}
+{"ts_ms": 1797194392985, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 19, "total_turns": 19}
+{"ts_ms": 1797194393030, "event": "check_start", "round": 1}
+{"ts_ms": 1797194397248, "event": "check_finish", "round": 1, "exit": 0, "ms": 4216, "log": "check-round-1.log"}
+{"ts_ms": 1797194397292, "event": "check_start", "round": 2}
+{"ts_ms": 1797194400466, "event": "check_finish", "round": 2, "exit": 0, "ms": 3176, "log": "check-round-2.log"}
+{"ts_ms": 1797194400494, "event": "run_finish", "exit": 0, "total_turns": 19}

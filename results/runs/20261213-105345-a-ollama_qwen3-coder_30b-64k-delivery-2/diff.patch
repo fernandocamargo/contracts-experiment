@@ -1,0 +1,200 @@
+diff --git a/arms/a/features/credit-store-balance/credit_store_balance.go b/arms/a/features/credit-store-balance/credit_store_balance.go
+new file mode 100644
+index 0000000..c0e6179
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/credit_store_balance.go
+@@ -0,0 +1,105 @@
++// Package creditstorebalance implements the feature to credit a refund to the store balance.
++package creditstorebalance
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	Topic        = "refund.issued"
++	consumerName = "credit_store_balance"
++)
++
++// RefundEvent represents the structure of a refund issued event.
++type RefundEvent struct {
++	EventID   string `json:"eventId"`
++	Customer  string `json:"customer"`
++	Amount    int    `json:"amount"`
++}
++
++var errPoison = errors.New("poison event")
++
++// NewService creates a new service that handles refund.issued events and credits store balances.
++func NewService(deps platform.Dependencies) platform.Service {
++	consume := func(ctx context.Context, msg platform.Message) error {
++		var evt RefundEvent
++		if err := json.Unmarshal(msg.Body, &evt); err != nil {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++		}
++		
++		// Validate event fields according to specification
++		if evt.EventID == "" || evt.Customer == "" {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "missing required fields")
++		}
++		
++		if evt.Amount < 1 || evt.Amount > 10000 {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid amount")
++		}
++
++		return consumer.ProcessOnce(
++			ctx,
++			deps,
++			consumerName,
++			msg,
++			evt.EventID,
++			5,
++			func(err error) bool { return errors.Is(err, errPoison) },
++			func(_ context.Context, tx platform.Tx) error {
++				scopedTx := platform.Scoped(tx, msg.Tenant)
++				
++				// Read the current balance for the customer
++				var balanceData struct {
++					Customer string `json:"customer"`
++					Balance  int    `json:"balance"`
++				}
++				
++				// Try to get existing balance
++				version, err := scopedTx.Get("balances", evt.Customer, &balanceData)
++				if err != nil && !errors.Is(err, platform.ErrNotFound) {
++					return err
++				}
++				
++				if err == nil {
++					// Update existing balance
++					balanceData.Balance += evt.Amount
++				} else {
++					// Create new balance entry
++					balanceData = struct {
++						Customer string `json:"customer"`
++						Balance  int    `json:"balance"`
++					}{
++						Customer: evt.Customer,
++						Balance:  evt.Amount,
++					}
++				}
++				
++				// Save the updated balance
++				balanceBytes, err := json.Marshal(balanceData)
++				if err != nil {
++					return err
++				}
++				
++				// Use Put to ensure atomic operation with version checking
++				expectedVersion := platform.Absent
++				if version != platform.Absent {
++					expectedVersion = version
++				}
++				_, err = scopedTx.Put("balances", evt.Customer, balanceBytes, expectedVersion)
++				if err != nil {
++					return err
++				}
++				
++				return nil
++			},
++		)
++	}
++
++	return platform.Service{
++		Consumers: map[string]platform.Handler{Topic: consume},
++	}
++}
+\ No newline at end of file
+diff --git a/arms/a/features/credit-store-balance/credit_store_balance_test.go b/arms/a/features/credit-store-balance/credit_store_balance_test.go
+new file mode 100644
+index 0000000..545f60b
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/credit_store_balance_test.go
+@@ -0,0 +1,81 @@
++package creditstorebalance
++
++import (
++	"context"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++// Test the basic functionality of credit store balance
++func TestCreditStoreBalance(t *testing.T) {
++	world := memory.NewWorld()
++	deps := world.Dependencies()
++	service := NewService(deps)
++	
++	ctx := context.Background()
++	
++	// Test that event processing succeeds without errors
++	msg := platform.Message{
++		ID:        "msg1",
++		TraceID:   "trace1",
++		Tenant:    "tenant1", 
++		Topic:     Topic,
++		Body:      []byte(`{"eventId": "e1", "customer": "k1", "amount": 120}`),
++		Attempt:   1,
++	}
++	
++	err := service.Consumers[Topic](ctx, msg)
++	if err != nil {
++		t.Fatalf("unexpected error when processing good message: %v", err)
++	}
++}
++
++// Test the validation functionality with malformed event
++func TestCreditStoreBalanceValidation(t *testing.T) {
++	world := memory.NewWorld()
++	deps := world.Dependencies()
++	service := NewService(deps)
++	
++	ctx := context.Background()
++	
++	// Test that invalid amount (too small) goes to DLQ without error
++	msg := platform.Message{
++		ID:        "msg1",
++		TraceID:   "trace1",
++		Tenant:    "tenant1",
++		Topic:     Topic,
++		Body:      []byte(`{"eventId": "e1", "customer": "k1", "amount": 0}`),
++		Attempt:   1,
++	}
++	
++	// This should not return an error (ProcessOnce handles DLQ internally)
++	err := service.Consumers[Topic](ctx, msg)
++	if err != nil {
++		t.Fatalf("unexpected error when processing invalid message: %v", err)
++	}
++}
++
++func TestCreditStoreBalanceDeadLetter(t *testing.T) {
++	world := memory.NewWorld()
++	deps := world.Dependencies()
++	service := NewService(deps)
++	
++	ctx := context.Background()
++	
++	// Test max attempt reaches DLQ
++	msg := platform.Message{
++		ID:        "msg1",
++		TraceID:   "trace1",
++		Tenant:    "tenant1",
++		Topic:     Topic,
++		Body:      []byte(`{"eventId": "e1", "customer": "k1", "amount": 120}`),
++		Attempt:   5, // This should trigger dead letter
++	}
++	
++	err := service.Consumers[Topic](ctx, msg)
++	if err != nil {
++		t.Fatalf("unexpected error when processing max attempt message: %v", err)
++	}
++}
+\ No newline at end of file

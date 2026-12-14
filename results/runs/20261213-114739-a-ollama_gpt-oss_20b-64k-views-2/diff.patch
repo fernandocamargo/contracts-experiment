@@ -1,0 +1,209 @@
+diff --git a/arms/a/features/shipment-history/shipments_history.go b/arms/a/features/shipment-history/shipments_history.go
+new file mode 100644
+index 0000000..426d0c4
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipments_history.go
+@@ -0,0 +1,123 @@
++package shipmenthistory
++
++import (
++    "context"
++    "encoding/json"
++    "net/http"
++    "strings"
++
++    "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++    "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++    Topic        = "shipment.scanned"
++    consumerName = "shipment_history"
++    eventName    = "shipment.history.view"
++)
++
++// ShipmentEvent is the payload of a shipment.scanned topic message.
++type ShipmentEvent struct {
++    ShipmentID string `json:"shipmentId"`
++    Customer   string `json:"customer"`
++    Sequence   int64  `json:"sequence"`
++    Location   string `json:"location"`
++}
++
++// shipmentView represents the row stored in the view table.
++type shipmentView struct {
++    ShipmentID string   `json:"shipmentId"`
++    Customer   string   `json:"customer"`
++    Entries    []string `json:"entries"`
++}
++
++func NewService(deps platform.Dependencies) platform.Service {
++    // Consumer handler
++    consume := func(ctx context.Context, msg platform.Message) error {
++        var evt ShipmentEvent
++        if err := json.Unmarshal(msg.Body, &evt); err != nil {
++            return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++        }
++        if strings.TrimSpace(evt.ShipmentID) == "" || evt.Sequence < 1 {
++            return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event")
++        }
++
++        // Use message ID as dedup key – ensures same queue redelivery is idempotent.
++        dupKey := strings.TrimSpace(msg.ID)
++        if dupKey == "" {
++            dupKey = "" // will cause dead letter; but we already validated msg.ID exists via ProcessOnce later
++        }
++
++        return consumer.ProcessOnce(ctx, deps, consumerName, msg, dupKey, 3,
++            func(err error) bool { return false },
++            func(_ context.Context, tx platform.Tx) error {
++                _, err := consumer.ApplyOrdered(tx, "shipment-histories", evt.ShipmentID, evt.Sequence, func(cur json.RawMessage) (any, error) {
++                    var curView shipmentView
++                    if len(cur) > 0 {
++                        _ = json.Unmarshal(cur, &curView)
++                    }
++                    // Ensure entries slice can hold up to current seq.
++                    if int(evt.Sequence) > len(curView.Entries) {
++                        // extend slice with empty placeholders
++                        newSlice := make([]string, evt.Sequence)
++                        copy(newSlice, curView.Entries)
++                        curView.Entries = newSlice
++                    }
++                    // Insert location at position seq-1 if not already set.
++                    idx := int(evt.Sequence) - 1
++                    if curView.Entries[idx] == "" {
++                        curView.Entries[idx] = evt.Location
++                    }
++                    // Set customer if not already stored to keep data for auth check.
++                    if curView.Customer == "" {
++                        curView.Customer = evt.Customer
++                    }
++                    return curView, nil
++                })
++                return err
++            },
++        )
++    }
++
++    // HTTP route
++    mux := http.NewServeMux()
++    mux.HandleFunc("GET /shipments/{id}/history", func(w http.ResponseWriter, r *http.Request) {
++        ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++        caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, eventName)
++        if !ok {
++            return
++        }
++        if !httpkit.RequireRole(ctx, w, caller, deps.Logger, eventName, "customer", "support") {
++            return
++        }
++
++        shipID := r.PathValue("id")
++        var view shipmentView
++        readErr := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++            tx := platform.Scoped(rawTx, caller.Tenant)
++            _, err := consumer.ReadOrdered(tx, "shipment-histories", shipID, &view)
++            return err
++        })
++        if readErr != nil {
++            status := httpkit.WriteError(w, readErr)
++            httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, status, nil)
++            return
++        }
++
++        // Access control: customers may only read own shipments.
++        if !caller.Has("support") && caller.UserID != view.Customer {
++            w.Header().Set("Content-Type", "application/json")
++            w.WriteHeader(http.StatusForbidden)
++            _, _ = w.Write([]byte(`{"error":"forbidden"}`))
++            httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, http.StatusForbidden, nil)
++            return
++        }
++
++        resBody := map[string]any{"entries": view.Entries}
++        platform.WriteJSON(w, http.StatusOK, resBody)
++        httpkit.LogOutcome(ctx, deps.Logger, eventName, caller.Tenant, http.StatusOK, nil)
++    })
++
++    return platform.Service{HTTP: mux, Consumers: map[string]platform.Handler{Topic: consume}}
++}
+diff --git a/arms/a/features/shipment-history/shipments_history_test.go b/arms/a/features/shipment-history/shipments_history_test.go
+new file mode 100644
+index 0000000..d169b8b
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipments_history_test.go
+@@ -0,0 +1,74 @@
++package shipmenthistory
++
++import (
++    "encoding/json"
++    "net/http"
++    "net/http/httptest"
++    "testing"
++    "context"
++    "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++// helper to perform a request and return status and parsed body
++func doReq(t *testing.T, handler http.Handler, method, url string, token string) (int, map[string]any) {
++    req := httptest.NewRequest(method, url, nil)
++    if token != "" {
++        req.Header.Set("Authorization", "Bearer "+token)
++    }
++    rr := httptest.NewRecorder()
++    handler.ServeHTTP(rr, req)
++    status := rr.Code
++    var body map[string]any
++    if rr.Body.Len() > 0 {
++        if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
++            t.Fatalf("invalid json response: %v", err)
++        }
++    }
++    return status, body
++}
++
++func TestConsumerHappy(t *testing.T) {
++    world := memory.NewWorld()
++    svc := NewService(world.Dependencies())
++    consume, ok := svc.Consumers[Topic]
++    if !ok { t.Fatalf("consumer missing for topic %s", Topic)}
++    ev := ShipmentEvent{ShipmentID: "sh1", Customer: "ana", Sequence: 1, Location: "NYC"}
++    body,_:=json.Marshal(ev)
++    msg := platform.Message{ID:"msg-1", Topic:Topic, Body:body, Tenant:"acme"}
++    ctx := context.Background()
++    if err := consume(ctx,msg); err!=nil { t.Fatalf("consume error %v",err)}
++
++    // check state
++    var view shipmentView
++    err := world.Store.Transaction(context.Background(), func(tx platform.Tx) error {
++        s := platform.Scoped(tx, "acme")
++        _, err:=consumer.ReadOrdered(s, "shipment-histories", "sh1", &view)
++        return err
++    })
++    if err!=nil { t.Fatalf("read ordered error %v",err)}
++    if view.Customer!="ana"{t.Fatalf("expected customer ana got %s",view.Customer)}
++    if len(view.Entries)!=1 || view.Entries[0] != "NYC"{t.Fatalf("entries mismatch %+v",view.Entries)}
++}
++
++func TestHTTPAccessControl(t *testing.T) {
++    world := memory.NewWorld()
++    svc := NewService(world.Dependencies())
++    // preload data via consume
++    ev1:=ShipmentEvent{ShipmentID:"sh2",Customer:"ana",Sequence:1,Location:"NYC"}
++    body,_:=json.Marshal(ev1)
++    _=svc.Consumers[Topic](context.Background(),platform.Message{ID:"m1",Topic:Topic,Body:body,Tenant:"acme"})
++
++    // 401 no token
++    status,_ := doReq(t, svc.HTTP,"GET","/shipments/sh2/history","")
++    if status!=http.StatusUnauthorized {t.Fatalf("expected 401 got %d",status)}
++
++    // forbidden for customer not owner
++    status,_ = doReq(t, svc.HTTP,"GET","/shipments/sh2/history","token-bruno")
++    if status!=http.StatusForbidden {t.Fatalf("expected 403 got %d",status)}
++
++    // allow support
++    status,_ = doReq(t, svc.HTTP,"GET","/shipments/sh2/history","token-support")
++    if status!=http.StatusOK {t.Fatalf("expected 200 got %d",status)}
++}

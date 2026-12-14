@@ -1,0 +1,321 @@
+diff --git a/arms/a/features/expire-seat-holds/expire.go b/arms/a/features/expire-seat-holds/expire.go
+new file mode 100644
+index 0000000..70b49e8
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire.go
+@@ -0,0 +1,110 @@
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	jobName    = "expire-seat-holds"
++	holdsTable = "seat-holds"
++	topic      = "hold.expired"
++	holdTTL    = 10 * time.Minute
++)
++
++type expiredHold struct {
++	HoldID  string `json:"holdId"`
++	EventID string `json:"eventId"`
++}
++
++// NewService registers the tenant-scoped expiry job. It serves no HTTP routes.
++func NewService(deps platform.Dependencies) platform.Service {
++	deps.Scheduler.Every(jobName, time.Minute, func(ctx context.Context, tenant string) error {
++		ctx = consumer.EnsureTrace(ctx, platform.Message{}, deps.Clock)
++		cutoff := deps.Clock.Now().Add(-holdTTL)
++		count := 0
++		err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++			tx := platform.Scoped(rawTx, tenant)
++			var keys []string
++			// Scan yields keys in lock order. Read row contents only after locking.
++			if err := tx.Scan(holdsTable, "", func(key string, _ json.RawMessage) bool {
++				keys = append(keys, key)
++				return true
++			}); err != nil {
++				return err
++			}
++			for _, key := range keys {
++				expired, err := expireHold(ctx, tx, key, cutoff)
++				if err != nil {
++					return err
++				}
++				if expired {
++					count++
++				}
++			}
++			return nil
++		})
++		outcome := "ok"
++		if err != nil {
++			outcome, count = "error", 0
++		}
++		if deps.Logger != nil {
++			deps.Logger.Log(ctx, jobName, map[string]any{
++				"tenant": tenant, "outcome": outcome, "expired": count,
++			})
++		}
++		return err
++	})
++	return platform.Service{}
++}
++
++func expireHold(ctx context.Context, tx platform.Tx, key string, cutoff time.Time) (bool, error) {
++	if err := tx.Lock(holdsTable, key); err != nil {
++		return false, err
++	}
++	var raw json.RawMessage
++	version, err := tx.Get(holdsTable, key, &raw)
++	if errors.Is(err, platform.ErrNotFound) {
++		return false, nil // Removed since the scan.
++	}
++	if err != nil {
++		return false, err
++	}
++	var hold struct {
++		ID        string `json:"id"`
++		EventID   string `json:"eventId"`
++		Status    string `json:"status"`
++		CreatedAt string `json:"createdAt"`
++	}
++	if err := json.Unmarshal(raw, &hold); err != nil {
++		return false, err
++	}
++	if hold.Status != "held" {
++		return false, nil
++	}
++	created, err := time.Parse(time.RFC3339, hold.CreatedAt)
++	if err != nil || created.After(cutoff) {
++		return false, err
++	}
++
++	// Preserve every other field, including ones this job doesn't interpret.
++	var fields map[string]json.RawMessage
++	if err := json.Unmarshal(raw, &fields); err != nil {
++		return false, err
++	}
++	fields["status"] = json.RawMessage(`"expired"`)
++	body, err := json.Marshal(expiredHold{HoldID: hold.ID, EventID: hold.EventID})
++	if err != nil {
++		return false, err
++	}
++	if _, err := tx.Put(holdsTable, key, fields, version); err != nil {
++		return false, err
++	}
++	tx.Publish(topic, platform.Message{ID: topic + ":" + key, Body: body, TraceID: platform.TraceID(ctx)})
++	return true, nil
++}
+diff --git a/arms/a/features/expire-seat-holds/expire_test.go b/arms/a/features/expire-seat-holds/expire_test.go
+new file mode 100644
+index 0000000..92e2e27
+--- /dev/null
++++ b/arms/a/features/expire-seat-holds/expire_test.go
+@@ -0,0 +1,199 @@
++package expireseatholds
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"reflect"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func seedHold(world *memory.World, tenant, key, status string, created time.Time) map[string]any {
++	row := map[string]any{
++		"id": "hold-" + key, "eventId": "event-" + tenant, "status": status,
++		"createdAt": created.Format(time.RFC3339Nano), "customer": "ana",
++		"quantity": float64(2), "extra": map[string]any{"section": "A"},
++	}
++	world.Store.Write(holdsTable, tenant+"|"+key, row)
++	return row
++}
++
++func assertHold(t *testing.T, world *memory.World, tenant, key string, want map[string]any, version int64) {
++	t.Helper()
++	var got map[string]any
++	v, ok := world.Store.Read(holdsTable, tenant+"|"+key, &got)
++	if !ok || v != version || !reflect.DeepEqual(got, want) {
++		t.Fatalf("%s/%s: got %v at version %d, want %v at version %d", tenant, key, got, v, want, version)
++	}
++}
++
++func TestScheduledExpiry(t *testing.T) {
++	world := memory.NewWorld()
++	now := world.Clock.Now()
++	due := now.Add(time.Minute)
++	atCutoff := seedHold(world, "acme", "boundary", "held", due.Add(-holdTTL).In(time.FixedZone("offset", 3600)))
++	older := seedHold(world, "acme", "older", "held", due.Add(-holdTTL-time.Second))
++	younger := seedHold(world, "acme", "younger", "held", due.Add(-holdTTL+time.Nanosecond))
++	confirmed := seedHold(world, "acme", "confirmed", "confirmed", now.Add(-holdTTL))
++	other := seedHold(world, "globex", "boundary", "held", now.Add(-holdTTL))
++	unlisted := seedHold(world, "unscheduled", "boundary", "held", now.Add(-holdTTL))
++	NewService(world.Dependencies())
++
++	ctx := context.Background()
++	world.Clock.Advance(time.Minute - time.Nanosecond)
++	if err := world.Scheduler.Run(ctx); err != nil {
++		t.Fatal(err)
++	}
++	if len(world.Logger.Lines) != 0 || len(world.Queue.Published) != 0 {
++		t.Fatal("job ran before its one-minute interval")
++	}
++	world.Clock.Advance(time.Nanosecond)
++	if err := world.Scheduler.Run(ctx); err != nil {
++		t.Fatal(err)
++	}
++	for _, row := range []map[string]any{atCutoff, older, other} {
++		row["status"] = "expired"
++	}
++	assertHold(t, world, "acme", "boundary", atCutoff, 2)
++	assertHold(t, world, "acme", "older", older, 2)
++	assertHold(t, world, "acme", "younger", younger, 1)
++	assertHold(t, world, "acme", "confirmed", confirmed, 1)
++	assertHold(t, world, "globex", "boundary", other, 2)
++	assertHold(t, world, "unscheduled", "boundary", unlisted, 1)
++
++	lines, messages := world.Logger.Lines, world.Queue.Published
++	if len(lines) != 2 || len(messages) != 3 {
++		t.Fatalf("got %d log lines and %d events, want 2 and 3", len(lines), len(messages))
++	}
++	traces := map[string]string{}
++	for _, line := range lines {
++		tenant, _ := line.Fields["tenant"].(string)
++		if line.TraceID == "" || line.Fields["outcome"] != "ok" ||
++			line.Fields["expired"] != map[string]int{"acme": 2, "globex": 1}[tenant] {
++			t.Fatalf("unexpected log: %+v", line)
++		}
++		traces[tenant] = line.TraceID
++	}
++	if traces["acme"] == "" || traces["globex"] == "" || traces["acme"] == traces["globex"] {
++		t.Fatalf("expected separate tenant traces: %v", traces)
++	}
++	want := map[string]bool{"acme/hold-boundary": true, "acme/hold-older": true, "globex/hold-boundary": true}
++	for _, msg := range messages {
++		var payload map[string]string
++		if err := json.Unmarshal(msg.Body, &payload); err != nil {
++			t.Fatal(err)
++		}
++		key := msg.Tenant + "/" + payload["holdId"]
++		if msg.Topic != "hold.expired" || msg.TraceID != traces[msg.Tenant] || len(payload) != 2 ||
++			payload["eventId"] != "event-"+msg.Tenant || !want[key] {
++			t.Fatalf("unexpected event: %+v, payload %v", msg, payload)
++		}
++		delete(want, key)
++	}
++
++	world.Clock.Advance(time.Minute)
++	if err := world.Scheduler.Run(ctx); err != nil {
++		t.Fatal(err)
++	}
++	younger["status"] = "expired"
++	assertHold(t, world, "acme", "younger", younger, 2)
++	assertHold(t, world, "acme", "boundary", atCutoff, 2)
++	if len(world.Queue.Published) != 4 || len(world.Logger.Lines) != 4 {
++		t.Fatal("second tick should publish only the newly eligible hold and log once per tenant")
++	}
++}
++
++type capturedJob struct{ run platform.Job }
++
++func (s *capturedJob) Every(_ string, _ time.Duration, job platform.Job) { s.run = job }
++
++func TestConcurrentExpiry(t *testing.T) {
++	world := memory.NewWorld()
++	row := seedHold(world, "acme", "same", "held", world.Clock.Now().Add(-holdTTL))
++	other := seedHold(world, "globex", "same", "held", world.Clock.Now().Add(-holdTTL))
++	deps := world.Dependencies()
++	scheduler := &capturedJob{}
++	deps.Scheduler = scheduler
++	NewService(deps)
++
++	const runs = 24
++	start := make(chan struct{})
++	var wg sync.WaitGroup
++	for range runs {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			<-start
++			if err := scheduler.run(context.Background(), "acme"); err != nil {
++				t.Error(err)
++			}
++		}()
++	}
++	close(start)
++	wg.Wait()
++
++	row["status"] = "expired"
++	assertHold(t, world, "acme", "same", row, 2)
++	assertHold(t, world, "globex", "same", other, 1)
++	if len(world.Queue.Published) != 1 || len(world.Logger.Lines) != runs {
++		t.Fatalf("got %d events and %d log lines, want 1 and %d", len(world.Queue.Published), len(world.Logger.Lines), runs)
++	}
++}
++
++type abortingStore struct {
++	platform.Store
++	fail bool
++}
++
++func (s *abortingStore) Transaction(ctx context.Context, work func(platform.Tx) error) error {
++	return s.Store.Transaction(ctx, func(tx platform.Tx) error {
++		if err := work(tx); err != nil {
++			return err
++		}
++		if s.fail {
++			return memory.ErrWriteFailed
++		}
++		return nil
++	})
++}
++
++func TestExpiryRollbackAndNextTick(t *testing.T) {
++	world := memory.NewWorld()
++	created := world.Clock.Now().Add(-holdTTL)
++	first := seedHold(world, "acme", "first", "held", created)
++	second := seedHold(world, "acme", "second", "held", created)
++	store := &abortingStore{Store: world.Store, fail: true}
++	deps := world.Dependencies()
++	deps.Store = store
++	NewService(deps)
++
++	ctx := platform.WithTrace(context.Background(), "expiry-test")
++	world.Clock.Advance(time.Minute)
++	if err := world.Scheduler.Run(ctx); !errors.Is(err, memory.ErrWriteFailed) {
++		t.Fatalf("got %v, want store failure", err)
++	}
++	assertHold(t, world, "acme", "first", first, 1)
++	assertHold(t, world, "acme", "second", second, 1)
++	lines := world.Logger.Lines
++	if len(world.Queue.Published) != 0 || len(lines) != 2 || lines[0].Fields["tenant"] != "acme" ||
++		lines[0].Fields["outcome"] != "error" || lines[0].Fields["expired"] != 0 || lines[0].TraceID != "expiry-test" {
++		t.Fatalf("expected no events and a traced failure log for acme, got logs: %+v", lines)
++	}
++
++	store.fail = false
++	world.Clock.Advance(time.Minute)
++	if err := world.Scheduler.Run(ctx); err != nil {
++		t.Fatal(err)
++	}
++	first["status"], second["status"] = "expired", "expired"
++	assertHold(t, world, "acme", "first", first, 2)
++	assertHold(t, world, "acme", "second", second, 2)
++	if len(world.Queue.Published) != 2 {
++		t.Fatalf("got %d events after retry, want 2", len(world.Queue.Published))
++	}
++}

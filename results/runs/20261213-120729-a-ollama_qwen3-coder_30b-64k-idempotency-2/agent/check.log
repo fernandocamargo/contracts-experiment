@@ -1,0 +1,10 @@
+
+=== FAIL: rulecheck ===
+srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund.go:29: [R01] HTTP handler package does not authenticate requests | FIX: Call httpkit.RequireAuth(...) or deps.Tokens.Lookup(...) and return 401 on invalid token (Rule 1).
+srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund.go:29: [R21] HTTP handler package does not propagate X-Trace-Id | FIX: Call ctx := httpkit.EnsureTrace(w, r, deps.Clock) at the start of the handler (Rule 21).
+srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund.go:29: [R22] HTTP handler package does not emit a structured log line | FIX: Call httpkit.LogOutcome(ctx, deps.Logger, ...) or deps.Logger.Log(...) once per request (Rule 22).
+rulecheck: 3 violation(s) found
+
+=== FAIL: missing feature tests ===
+github.com/fernandocamargo/contracts-experiment/srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment: *_test.go defines zero Test* functions | FIX: Add func Test*(t *testing.T) tests exercising the feature and applicable TEAM-RULES.md rules.
+

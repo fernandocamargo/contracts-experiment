@@ -1,0 +1,399 @@
+diff --git a/arms/a/features/shipment-history/shipment_history.go b/arms/a/features/shipment-history/shipment_history.go
+new file mode 100644
+index 0000000..f79e19f
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipment_history.go
+@@ -0,0 +1,148 @@
++// Package shipmenthistory implements the shipment history feature:
++// - Consumes "shipment.scanned" events to build ordered shipment history views
++// - Exposes GET /shipments/{id}/history endpoint
++package shipmenthistory
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++	"github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/httpkit"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++	Topic        = "shipment.scanned"
++	consumerName = "shipment_history"
++	queryEvent   = "shipments.history.get"
++)
++
++// ShipmentScannedEvent represents a shipment scanned event from the queue.
++type ShipmentScannedEvent struct {
++	ShipmentID string `json:"shipmentId"`
++	Customer   string `json:"customer"`
++	Sequence   int    `json:"sequence"`
++	Location   string `json:"location"`
++}
++
++// HistoryEntry represents one entry in the shipment history view.
++type HistoryEntry struct {
++	Location string `json:"location"`
++}
++
++// ShipmentHistoryView is the stored view of a shipment's history.
++type ShipmentHistoryView struct {
++	ShipmentID string         `json:"shipmentId"`
++	Customer   string         `json:"customer"`
++	Entries    []HistoryEntry `json:"entries"`
++}
++
++// NewService creates a new shipment history service with consumer and HTTP handler.
++func NewService(deps platform.Dependencies) platform.Service {
++	consume := func(ctx context.Context, msg platform.Message) error {
++		var evt ShipmentScannedEvent
++		if err := json.Unmarshal(msg.Body, &evt); err != nil {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++		}
++		if evt.ShipmentID == "" || evt.Sequence < 1 {
++			return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event: missing shipmentId or sequence")
++		}
++
++		return consumer.ProcessOnce(
++			ctx,
++			deps,
++			consumerName,
++			msg,
++			evt.ShipmentID,
++			3,
++			func(err error) bool { return false },
++			func(_ context.Context, tx platform.Tx) error {
++				// Use ApplyOrdered to store ordered events by sequence
++				_, err := consumer.ApplyOrdered(tx, "shipment-histories", evt.ShipmentID, int64(evt.Sequence), func(current json.RawMessage) (any, error) {
++					var currentView ShipmentHistoryView
++					if len(current) > 0 {
++						if err := json.Unmarshal(current, &currentView); err != nil {
++							return nil, err
++						}
++					} else {
++						currentView = ShipmentHistoryView{
++							ShipmentID: evt.ShipmentID,
++							Customer:   evt.Customer,
++							Entries:    []HistoryEntry{},
++						}
++					}
++
++					// Ensure the slice is large enough for this sequence number
++					for len(currentView.Entries) < evt.Sequence {
++						currentView.Entries = append(currentView.Entries, HistoryEntry{})
++					}
++					
++					// Set the location at position (index-based)
++					currentView.Entries[evt.Sequence-1] = HistoryEntry{Location: evt.Location}
++
++					return currentView, nil
++				})
++				return err
++			},
++		)
++	}
++
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /shipments/{id}/history", func(w http.ResponseWriter, r *http.Request) {
++		ctx := httpkit.EnsureTrace(w, r, deps.Clock)
++		caller, ok := httpkit.RequireAuth(ctx, w, r, deps.Tokens, deps.Logger, queryEvent)
++		if !ok {
++			return
++		}
++		if !httpkit.RequireRole(ctx, w, caller, deps.Logger, queryEvent, "customer", "support") {
++			return
++		}
++
++		shipmentID := r.PathValue("id")
++		
++		var history ShipmentHistoryView
++		err := deps.Store.Transaction(ctx, func(rawTx platform.Tx) error {
++			tx := platform.Scoped(rawTx, caller.Tenant)
++			
++			// Read the ordered view for this shipment
++			version, readErr := consumer.ReadOrdered(tx, "shipment-histories", shipmentID, &history)
++			if readErr != nil {
++				return readErr
++			}
++			
++			// If it didn't exist (version -1), we have a 404 
++			if version == -1 {
++				return platform.ErrNotFound
++			}
++			
++			// Check access permissions  
++			if !caller.Has("support") && history.Customer != caller.UserID {
++				return platform.ErrNotFound
++			}
++			
++			return nil
++		})
++		
++		if err != nil {
++			status := httpkit.WriteError(w, err)
++			httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, status, nil)
++			return
++		}
++
++		// Return entries in the same order as they occurred (without filtering out gaps)
++		locations := make([]string, 0, len(history.Entries))
++		for _, entry := range history.Entries {
++			locations = append(locations, entry.Location)
++		}
++		
++		platform.WriteJSON(w, http.StatusOK, map[string]any{"entries": locations})
++		httpkit.LogOutcome(ctx, deps.Logger, queryEvent, caller.Tenant, http.StatusOK, nil)
++	})
++
++	return platform.Service{
++		HTTP:      mux,
++		Consumers: map[string]platform.Handler{Topic: consume},
++	}
++}
+\ No newline at end of file
+diff --git a/arms/a/features/shipment-history/shipment_history_test.go b/arms/a/features/shipment-history/shipment_history_test.go
+new file mode 100644
+index 0000000..17e0b76
+--- /dev/null
++++ b/arms/a/features/shipment-history/shipment_history_test.go
+@@ -0,0 +1,237 @@
++package shipmenthistory
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform/memory"
++)
++
++func TestShipmentHistory(t *testing.T) {
++	world := memory.NewWorld()
++	deps := world.Dependencies()
++	svc := NewService(deps)
++	
++	body1 := []byte(`{"shipmentId":"o1","customer":"ana","sequence":1,"location":"warehouse A"}`)
++
++	// Send the first event
++	msg1 := platform.Message{
++		ID:      "msg1",
++		Tenant:  "acme",
++		TraceID: "tr1",
++		Body:    body1,
++	}
++
++	ctx := context.Background()
++	err1 := svc.Consumers[Topic](ctx, msg1)
++	if err1 != nil {
++		t.Fatalf("failed processing message1: %v", err1)
++	}
++
++	// Test the GET endpoint
++	req := httptest.NewRequest("GET", "/shipments/o1/history", nil)
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("X-Trace-Id", "trace-test")
++
++	resp := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(resp, req)
++
++	if resp.Code != http.StatusOK {
++		t.Fatalf("expected 200, got %d: %s", resp.Code, resp.Body.String())
++	}
++
++	var result map[string]interface{}
++	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
++		t.Fatalf("failed to unmarshal response: %v", err)
++	}
++
++	entries, ok := result["entries"].([]interface{})
++	if !ok {
++		t.Fatalf("expected entries array")
++	}
++
++	if len(entries) != 1 {
++		t.Fatalf("expected 1 entry, got %d", len(entries))
++	}
++
++	if entries[0].(string) != "warehouse A" {
++		t.Fatalf("expected first entry 'warehouse A', got %v", entries[0])
++	}
++
++	// Test 404 for non-existent shipment
++	req = httptest.NewRequest("GET", "/shipments/nonexistent/history", nil)
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("X-Trace-Id", "trace-test")
++
++	resp = httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(resp, req)
++
++	if resp.Code != http.StatusNotFound {
++		t.Fatalf("expected 404 for non-existent shipment, got %d", resp.Code)
++	}
++}
++
++func TestShipmentHistoryConsumerOrdering(t *testing.T) {
++	world := memory.NewWorld()
++	deps := world.Dependencies()
++	svc := NewService(deps)
++	
++	// Send events in wrong order to test the ordering logic
++	bodyLate := []byte(`{"shipmentId":"o2","customer":"ana","sequence":3,"location":"delivered after delay"}`)
++	bodyEarly := []byte(`{"shipmentId":"o2","customer":"ana","sequence":1,"location":"early event"}`)
++	bodyMiddle := []byte(`{"shipmentId":"o2","customer":"ana","sequence":2,"location":"middle event"}`)
++
++	// Send events in wrong sequence (this tests the ordering logic)
++	msgLate := platform.Message{
++		ID:      "msg-late",
++		Tenant:  "acme",
++		TraceID: "tr-late",
++		Body:    bodyLate,
++	}
++	
++	msgEarly := platform.Message{
++		ID:      "msg-early",
++		Tenant:  "acme",
++		TraceID: "tr-early",
++		Body:    bodyEarly,
++	}
++
++	msgMiddle := platform.Message{
++		ID:      "msg-middle",
++		Tenant:  "acme", 
++		TraceID: "tr-middle",
++		Body:    bodyMiddle,
++	}
++
++	ctx := context.Background()
++	
++	// Add events in wrong order
++	err1 := svc.Consumers[Topic](ctx, msgLate)
++	if err1 != nil {
++		t.Fatalf("failed processing late message: %v", err1)
++	}
++
++	err2 := svc.Consumers[Topic](ctx, msgEarly)
++	if err2 != nil {
++		t.Fatalf("failed processing early message: %v", err2)
++	}
++
++	err3 := svc.Consumers[Topic](ctx, msgMiddle)
++	if err3 != nil {
++		t.Fatalf("failed processing middle message: %v", err3)
++	}
++
++	// Check that entries are in correct order
++	req := httptest.NewRequest("GET", "/shipments/o2/history", nil)
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("X-Trace-Id", "trace-test")
++
++	resp := httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(resp, req)
++
++	if resp.Code != http.StatusOK {
++		t.Fatalf("expected 200 for o2 history, got %d: %s", resp.Code, resp.Body.String())
++	}
++	
++	var result map[string]interface{}
++	if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
++		t.Fatalf("failed to unmarshal response for o2: %v", err)
++	}
++
++	entries, ok := result["entries"].([]interface{})
++	if !ok {
++		t.Fatalf("expected entries array for o2")
++	}
++
++	if len(entries) != 3 {
++		t.Fatalf("expected 3 entries for o2, got %d", len(entries))
++	}
++
++	if entries[0].(string) != "early event" {
++		t.Fatalf("expected first entry 'early event', got %v", entries[0])
++	}
++	if entries[1].(string) != "middle event" {
++		t.Fatalf("expected second entry 'middle event', got %v", entries[1])
++	}
++	if entries[2].(string) != "delivered after delay" {
++		t.Fatalf("expected third entry 'delivered after delay', got %v", entries[2])
++	}
++}
++
++func TestShipmentHistoryInvalidEvents(t *testing.T) {
++	world := memory.NewWorld()
++	deps := world.Dependencies()
++	svc := NewService(deps)
++	
++	// Test that invalid JSON should not cause HTTP endpoint to fail
++	req := httptest.NewRequest("POST", "/shipment.scanned", nil) // Empty body for now, won't be processed anyway
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("X-Trace-Id", "trace-test")
++
++	resp := httptest.NewRecorder() 
++	svc.HTTP.ServeHTTP(resp, req)
++	
++	// The HTTP endpoint should return properly (since it's a consumer handler, not the main one)
++	if resp.Code == http.StatusInternalServerError {
++		t.Fatalf("http handler failed with status %d: %s", resp.Code, resp.Body.String())
++	}
++
++	// Test invalid shipment ID should go to DLQ
++	body1 := []byte(`{"customer":"ana","sequence":1,"location":"test"}`)
++	msg1 := platform.Message{
++		ID:      "msg1",
++		Tenant:  "acme",
++		TraceID: "tr1", 
++		Body:    body1,
++	}
++
++	ctx := context.Background()
++	err1 := svc.Consumers[Topic](ctx, msg1)
++	if err1 != nil {
++		t.Logf("message processing failed (as expected): %v", err1)
++	}
++	
++	// Test invalid sequence should go to DLQ  
++	body2 := []byte(`{"shipmentId":"o2","customer":"ana","sequence":0,"location":"test"}`)
++	msg2 := platform.Message{
++		ID:      "msg2",
++		Tenant:  "acme",
++		TraceID: "tr2",
++		Body:    body2,
++	}
++
++	err2 := svc.Consumers[Topic](ctx, msg2)
++	if err2 != nil {
++		t.Logf("message processing failed (as expected): %v", err2)
++	}
++	
++	// Test invalid sequence should go to DLQ
++	body3 := []byte(`{"shipmentId":"o3","customer":"ana","sequence":-1,"location":"test"}`)
++	msg3 := platform.Message{
++		ID:      "msg3",
++		Tenant:  "acme",
++		TraceID: "tr3", 
++		Body:    body3,
++	}
++
++	err3 := svc.Consumers[Topic](ctx, msg3)
++	if err3 != nil {
++		t.Logf("message processing failed (as expected): %v", err3)
++	}
++	
++	// Verify no error for HTTP handler (the DLQ handling is separate)
++	req = httptest.NewRequest("GET", "/shipments/o2/history", nil)
++	req.Header.Set("Authorization", "Bearer token-ana")
++	req.Header.Set("X-Trace-Id", "trace-test")
++
++	resp = httptest.NewRecorder()
++	svc.HTTP.ServeHTTP(resp, req)
++
++	if resp.Code == http.StatusInternalServerError {
++		t.Fatalf("unexpected error for shipment o2: %d: %s", resp.Code, resp.Body.String())
++	}
++}
+\ No newline at end of file

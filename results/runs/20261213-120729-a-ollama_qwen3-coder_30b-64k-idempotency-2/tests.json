@@ -1,0 +1,14 @@
+{
+ "tests": [],
+ "diff": {
+  "files_changed": 0,
+  "lines_added": 0,
+  "lines_removed": 0,
+  "unauthorized_paths": [
+   "FINAL-SOLUTION.md",
+   "SUMMARY.md",
+   "srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund.go",
+   "srv/cells/20261213-120729-a-ollama_qwen3-coder_30b-64k-idempotency-2/work/arms/a/features/refund-payment/refund_test.go"
+  ]
+ }
+}

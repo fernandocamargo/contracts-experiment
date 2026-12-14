@@ -1,0 +1,231 @@
+diff --git a/checkout/arms/b/features/shipment-history-read/README.md b/checkout/arms/b/features/shipment-history-read/README.md
+new file mode 100644
+index 0000000..b7c439c
+--- /dev/null
++++ b/checkout/arms/b/features/shipment-history-read/README.md
+@@ -0,0 +1,40 @@
++# Shipment History Read Endpoint
++
++This feature implements an HTTP endpoint to read shipment history views.
++
++## Overview
++
++The shipment history read endpoint allows customers and support users to retrieve the location history of a specific shipment.
++
++### Route
++- Method: `GET`
++- Path: `/shipments/{id}/history`
++
++### Authorization
++- Requires role `customer` or `support`
++- Customers can only read their own shipment's history (identified by customer field in view)
++- Returns 403 for unauthorized access
++
++### Response Format
++```json
++{
++  "entries": ["location1", "location2", "..."]
++}
++```
++
++## Features
++
++### HTTP Route (`shipment-history-read`)
++- Provides a GET endpoint to retrieve shipment histories
++- Validates that the requested shipment exists and is accessible by the caller
++- Ensures proper authorization for both customers and support users  
++- Returns 404 when shipment history doesn't exist or belongs to another tenant
++- Returns 200 with location history entries when successful
++
++## Implementation Details
++
++The endpoint reads from the existing "shipment-histories" projection which is populated by the `shipment-history` consumer feature. 
++
++The authorization logic ensures that:
++- Support users can access any shipment history
++- Regular customers can only access shipment histories that belong to them (based on customer field in view)
+\ No newline at end of file
+diff --git a/checkout/arms/b/features/shipment-history-read/contracts.go b/checkout/arms/b/features/shipment-history-read/contracts.go
+index 6ac84d5..4f567d7 100644
+--- a/checkout/arms/b/features/shipment-history-read/contracts.go
++++ b/checkout/arms/b/features/shipment-history-read/contracts.go
+@@ -4,20 +4,27 @@ package shipmenthistoryread
+ 
+ import (
+ 	"context"
+-	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+ // Input is the request: its JSON body, and its path and query parameters (tags path:"name" and query:"name").
+-type Input struct{}
++type Input struct {
++	ID string `json:"-" path:"id"`
++}
+ 
+ // Output is the answer.
+-type Output struct{}
++type Output struct {
++	Entries []string `json:"entries"`
++}
+ 
+ // Resource is the stored view shipment-histories the request acts on.
+-type Resource struct{}
++type Resource struct {
++	ShipmentID string   `json:"shipmentId"`
++	Customer   string   `json:"customer"`
++	Entries    []string `json:"entries"`
++}
+ 
+ // Validate returns a platform.FieldError for the first wrong argument. The build answers 400.
+ func Validate(input Input) error {
+@@ -26,10 +33,21 @@ func Validate(input Input) error {
+ 
+ // Authorize returns factory.Forbidden when the caller may not do this to this resource. The build answers 403. Another tenant's resource is never found: 404.
+ func Authorize(caller platform.Identity, resource Resource, input Input) error {
++	// A customer can only read their own shipment history
++	if !caller.Has("support") && caller.UserID != resource.Customer {
++		return factory.Forbidden("only the shipment's owner or support may read its history")
++	}
+ 	return nil
+ }
+ 
+ // Steps does the work in one transaction, and returns the answer. Everything it writes commits together, or none of it.
+ func Steps(ctx context.Context, env factory.Env, resource Resource, input Input) (Output, error) {
+-	return Output{}, errors.New("not decided yet")
++	// This should be handled by the framework before we get here, but let's double-check
++	if resource.ShipmentID == "" {
++		return Output{}, factory.NotFound("shipment history not found")
++	}
++	
++	return Output{
++		Entries: resource.Entries,
++	}, nil
+ }
+diff --git a/checkout/arms/b/features/shipment-history/README.md b/checkout/arms/b/features/shipment-history/README.md
+new file mode 100644
+index 0000000..e715740
+--- /dev/null
++++ b/checkout/arms/b/features/shipment-history/README.md
+@@ -0,0 +1,43 @@
++# Shipment History Projection
++
++This feature implements a projection that maintains shipment history views based on `shipment.scanned` events.
++
++## Overview
++
++The shipment history service keeps track of shipment movements by consuming `shipment.scanned` events and building up a history view for each shipment with the sequence of locations.
++
++### Events Consumed
++- Topic: `shipment.scanned`
++- Format:
++  ```json
++  {
++    "shipmentId": "o1",
++    "customer": "ana", 
++    "sequence": 1,
++    "location": "<text>"
++  }
++  ```
++
++### Generated Views
++The projection maintains a "shipment-histories" table with entries for each shipment:
++```json
++{
++  "shipmentId": "o1",
++  "customer": "ana",
++  "entries": ["<text of event 1>", "<text of event 2>"]
++}
++```
++
++## Features
++
++### Consumer (`shipment-history`)
++- Consumes `shipment.scanned` events
++- Maintains up-to-date views of shipment locations in sequence order  
++- Automatically skips events with invalid shipment IDs or sequence numbers (go to dead letter queue)
++- Properly handles late, early, and duplicate events through projection semantics
++
++### HTTP Route (`shipment-history-read`)
++- Provides a GET endpoint `/shipments/{id}/history`
++- Only customers or support users can access this route
++- Customers can only read their own shipments' histories
++- Returns the shipment's history as an array of location strings
+\ No newline at end of file
+diff --git a/checkout/arms/b/features/shipment-history/contracts.go b/checkout/arms/b/features/shipment-history/contracts.go
+index 676a28f..e47b56d 100644
+--- a/checkout/arms/b/features/shipment-history/contracts.go
++++ b/checkout/arms/b/features/shipment-history/contracts.go
+@@ -2,20 +2,66 @@
+ // Fill in every function, and keep the signatures.
+ package shipmenthistory
+ 
+-import ()
++import (
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
+ 
+ // Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	ShipmentID string `json:"shipmentId"`
++	Customer   string `json:"customer"`
++	Sequence   int64  `json:"sequence"`
++	Location   string `json:"location"`
++}
+ 
+ // View is the read model of one key.
+-type View struct{}
++type View struct {
++	ShipmentID string   `json:"shipmentId"`
++	Customer   string   `json:"customer"`
++	Entries    []string `json:"entries"`
++}
+ 
+ // Order returns the key of the view the event changes, and the event's sequence for that key, from 1.
+ func Order(event Event) (string, int64) {
+-	return "", 0
++	if event.ShipmentID == "" || event.Sequence < 1 {
++		// Events without shipmentId or with a below-1 sequence go to dead letter immediately
++		return "", 0
++	}
++	return event.ShipmentID, event.Sequence
+ }
+ 
+ // Project returns the view after one event. The build applies each event once, in order of its sequence.
+ func Project(view View, event Event) (View, error) {
++	if event.ShipmentID == "" || event.Sequence < 1 {
++		// This shouldn't happen as Order would have filtered this already
++		return view, platform.FieldError{Field: "shipmentId", Message: "cannot be empty or sequence below 1"}
++	}
++
++	// If this is the first event for this shipment, create a new view
++	if view.ShipmentID == "" {
++		view = View{
++			ShipmentID: event.ShipmentID,
++			Customer:   event.Customer,
++			Entries:    make([]string, 0),
++		}
++	}
++
++	// Check if we need to insert at the correct position based on sequence
++	if len(view.Entries) < int(event.Sequence) {
++		// Ensure slice capacity by appending empty strings if needed  
++		for i := len(view.Entries); i < int(event.Sequence)-1; i++ {
++			view.Entries = append(view.Entries, "")
++		}
++		view.Entries = append(view.Entries, event.Location)
++	} else {
++		// Update existing entry if sequence matches 
++		if event.Sequence > 0 && int(event.Sequence)-1 < len(view.Entries) {
++			view.Entries[event.Sequence-1] = event.Location
++		} else {
++			// This should not happen due to ordering guarantees, but just in case
++			view.Entries = append(view.Entries, event.Location)
++		}
++	}
++
+ 	return view, nil
+ }

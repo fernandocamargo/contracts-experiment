@@ -1,0 +1,54 @@
+diff --git a/checkout/arms/b/features/credit-store-balance/contracts.go b/checkout/arms/b/features/credit-store-balance/contracts.go
+index e4fbe19..891e576 100644
+--- a/checkout/arms/b/features/credit-store-balance/contracts.go
++++ b/checkout/arms/b/features/credit-store-balance/contracts.go
+@@ -7,17 +7,46 @@ import (
+ 	"errors"
+ 
+ 	"github.com/fernandocamargo/contracts-experiment/checkout/arms/b/factory"
++	"github.com/fernandocamargo/contracts-experiment/checkout/platform"
+ )
+ 
+ // Event is the body of one message.
+-type Event struct{}
++type Event struct {
++	EventID  string `json:"eventId"`
++	Customer string `json:"customer"`
++	Amount   int64  `json:"amount"`
++}
++
++type balance struct {
++	Customer string `json:"customer"`
++	Balance  int64  `json:"balance"`
++}
+ 
+ // Identify returns the id that recognises a message delivered again, so each message is handled once.
+ func Identify(event Event) string {
+-	return ""
++	return event.EventID
+ }
+ 
+ // Handle makes the change one message asks for, inside the transaction of the message's tenant. The message is acknowledged when the change commits.
+ func Handle(ctx context.Context, env factory.Env, event Event) error {
+-	return errors.New("not decided yet")
++	if event.EventID == "" {
++		return platform.FieldError{Field: "eventId", Message: "must not be empty"}
++	}
++	if event.Customer == "" {
++		return platform.FieldError{Field: "customer", Message: "must not be empty"}
++	}
++	if event.Amount < 1 || event.Amount > 10000 {
++		return platform.FieldError{Field: "amount", Message: "must be from 1 to 10000"}
++	}
++	var stored balance
++	version, err := env.Tx.Get("balances", event.Customer, &stored)
++	if errors.Is(err, platform.ErrNotFound) {
++		stored = balance{Customer: event.Customer}
++		version = platform.Absent
++	} else if err != nil {
++		return err
++	}
++	stored.Balance += event.Amount
++	_, err = env.Tx.Put("balances", event.Customer, stored, version)
++	return err
+ }

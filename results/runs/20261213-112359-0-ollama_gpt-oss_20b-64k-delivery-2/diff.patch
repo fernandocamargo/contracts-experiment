@@ -1,0 +1,73 @@
+diff --git a/arms/a/features/credit-store-balance/service.go b/arms/a/features/credit-store-balance/service.go
+new file mode 100644
+index 0000000..2cab5aa
+--- /dev/null
++++ b/arms/a/features/credit-store-balance/service.go
+@@ -0,0 +1,67 @@
++package creditstorebalance
++
++import (
++    "context"
++    "encoding/json"
++    "errors"
++
++    "github.com/fernandocamargo/contracts-experiment/arms/a/harness/kit/consumer"
++    "github.com/fernandocamargo/contracts-experiment/checkout/platform"
++)
++
++const (
++    Topic        = "refund.issued"
++    consumerName = "credit_store_balance"
++)
++
++type RefundEvent struct {
++    EventID  string `json:"eventId"`
++    Customer string `json:"customer"`
++    Amount   int    `json:"amount"`
++}
++
++// NewService returns a platform.Service that credits store balance on refund.issued.
++func NewService(deps platform.Dependencies) platform.Service {
++    consume := func(ctx context.Context, msg platform.Message) error {
++        var evt RefundEvent
++        if err := json.Unmarshal(msg.Body, &evt); err != nil {
++            return consumer.DeadLetter(ctx, deps, consumerName, msg, "malformed json")
++        }
++        // Basic validation
++        if evt.EventID == "" || evt.Customer == "" || evt.Amount < 1 || evt.Amount > 10000 {
++            return consumer.DeadLetter(ctx, deps, consumerName, msg, "invalid event")
++        }
++        return consumer.ProcessOnce(
++            ctx,
++            deps,
++            consumerName,
++            msg,
++            evt.EventID,
++            5,
++            nil,
++            func(_ context.Context, tx platform.Tx) error {
++                var row struct {
++                    Customer string `json:"customer"`
++                    Balance  int    `json:"balance"`
++                }
++                ver, err := tx.Get("balances", evt.Customer, &row)
++                if errors.Is(err, platform.ErrNotFound) {
++                    newRow := struct {
++                        Customer string `json:"customer"`
++                        Balance  int    `json:"balance"`
++                    }{Customer: evt.Customer, Balance: evt.Amount}
++                    _, putErr := tx.Put("balances", evt.Customer, newRow, platform.Absent)
++                    return putErr
++                }
++                if err != nil {
++                    return err
++                }
++                row.Balance += evt.Amount
++                _, err = tx.Put("balances", evt.Customer, row, ver)
++                return err
++            },
++        )
++    }
++
++    return platform.Service{Consumers: map[string]platform.Handler{Topic: consume}}
++}

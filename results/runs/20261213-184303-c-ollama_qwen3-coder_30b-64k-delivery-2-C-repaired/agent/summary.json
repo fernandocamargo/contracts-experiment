@@ -1,0 +1,21 @@
+{
+  "variant": "C-repaired",
+  "status": "stalled: two repairs left the same findings for checkout/arms/b/features/credit-store-balance#Transient",
+  "calls": 8,
+  "failed_answers": {},
+  "unassigned_share": 0.9696969696969697,
+  "edit_errors": 0,
+  "repeated_helpers": 5,
+  "dropped_quotes": 4,
+  "findings": [
+    {
+      "check": "contractcheck",
+      "folder": "checkout/arms/b/features/credit-store-balance",
+      "file": "checkout/arms/b/features/credit-store-balance/contracts.go",
+      "line": 71,
+      "code": "B06",
+      "message": "an internal error text in an answer | FIX: write the message for the caller; return the error itself when it is not the caller's (Part 1.3)",
+      "owner": "checkout/arms/b/features/credit-store-balance#Transient"
+    }
+  ]
+}

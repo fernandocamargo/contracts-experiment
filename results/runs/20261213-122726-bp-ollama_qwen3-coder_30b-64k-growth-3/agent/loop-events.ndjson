@@ -1,0 +1,8 @@
+{"ts_ms": 1797164848557, "event": "run_start", "way": "B+", "model": "ollama/qwen3-coder:30b-64k", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797164848614, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3600}
+{"ts_ms": 1797164956761, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 21, "total_turns": 21}
+{"ts_ms": 1797164956810, "event": "check_start", "round": 1}
+{"ts_ms": 1797164959814, "event": "check_finish", "round": 1, "exit": 0, "ms": 3008, "log": "check-round-1.log"}
+{"ts_ms": 1797164959860, "event": "check_start", "round": 2}
+{"ts_ms": 1797164962998, "event": "check_finish", "round": 2, "exit": 0, "ms": 3139, "log": "check-round-2.log"}
+{"ts_ms": 1797164963027, "event": "run_finish", "exit": 0, "total_turns": 21}

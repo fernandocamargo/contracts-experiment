@@ -1,0 +1,8 @@
+{"ts_ms": 1797246222079, "event": "run_start", "way": "B+", "model": "anthropic/claude-sonnet-5-5", "timeout_sec": 3600, "max_turns": 250}
+{"ts_ms": 1797246222324, "event": "phase_start", "phase": "phase1-build", "steps": 250, "remaining_sec": 3599}
+{"ts_ms": 1797246269308, "event": "phase_finish", "phase": "phase1-build", "exit": 0, "turns": 9, "total_turns": 9}
+{"ts_ms": 1797246269426, "event": "check_start", "round": 1}
+{"ts_ms": 1797246275360, "event": "check_finish", "round": 1, "exit": 0, "ms": 5901, "log": "check-round-1.log"}
+{"ts_ms": 1797246275630, "event": "check_start", "round": 2}
+{"ts_ms": 1797246281691, "event": "check_finish", "round": 2, "exit": 0, "ms": 6172, "log": "check-round-2.log"}
+{"ts_ms": 1797246281777, "event": "run_finish", "exit": 1, "total_turns": 9}

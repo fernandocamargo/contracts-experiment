@@ -1,0 +1,141 @@
+{
+  "variant": "C-repaired",
+  "status": "stalled: two repairs left the same findings for checkout/arms/b/features/send-replacement#Begin,StepReserve,UndoReserve,StepLabel,UndoLabel,StepPrice,StepCapture,UndoCapture,Finish",
+  "calls": 15,
+  "failed_answers": {
+    "go_parse": 7,
+    "output_limit": 2
+  },
+  "unassigned_share": 0.9397188467953299,
+  "edit_errors": 0,
+  "repeated_helpers": 0,
+  "dropped_quotes": 42,
+  "findings": [
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 27,
+      "code": null,
+      "message": "input.SKU undefined (type Input has no field or method SKU)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 29,
+      "code": null,
+      "message": "input.Quantity undefined (type Input has no field or method Quantity)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 31,
+      "code": null,
+      "message": "input.Address undefined (type Input has no field or method Address)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "unknown field Customer in struct literal of type State",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "unknown field SKU in struct literal of type State",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "input.SKU undefined (type Input has no field or method SKU)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "unknown field Quantity in struct literal of type State",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "input.Quantity undefined (type Input has no field or method Quantity)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "unknown field Address in struct literal of type State",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "input.Address undefined (type Input has no field or method Address)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    },
+    {
+      "check": "build",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": "checkout/arms/b/features/send-replacement/contracts.go",
+      "line": 46,
+      "code": null,
+      "message": "too many errors",
+      "owner": "checkout/arms/b/features/send-replacement#Begin,StepReserve,UndoReserve,StepLabel,UndoLabel,StepPrice,StepCapture,UndoCapture,Finish"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Authorize: contracts.go:4:2: expected declaration, found 'if'",
+      "owner": "checkout/arms/b/features/send-replacement#Authorize"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "slot Transient: contracts.go:4:2: expected declaration, found 'return'",
+      "owner": "checkout/arms/b/features/send-replacement#Transient"
+    },
+    {
+      "check": "answer",
+      "folder": "checkout/arms/b/features/send-replacement",
+      "file": null,
+      "line": null,
+      "code": "go_parse",
+      "message": "contracts.go:2:1: expected declaration, found The (and 19 more errors)",
+      "owner": "checkout/arms/b/features/send-replacement#declarations"
+    }
+  ]
+}
