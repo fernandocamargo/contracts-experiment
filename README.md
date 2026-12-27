@@ -233,6 +233,7 @@ The chat setups have the same limits: 60 minutes and 250 model steps for each ta
 - The code must build, and the hidden tests run under Go's race detector.
 - A rule checker flags calls that every feature must avoid: the real clock, direct logging, direct HTTP calls.
 - A change outside the feature's folder stops a task from counting as fully right.
+- Primary pass/fail scoring is unchanged, and every run's `summary.json` also records additive diagnostic fields (`phase_outcomes`, `failure_class`, `failure_reasons`, and `hidden_diagnostics`) via [`runner/failure_taxonomy.py`](runner/failure_taxonomy.py) so build failures, timeouts, malformed tool calls, evaluator errors, and unrun hidden checks stay distinguishable from wrong candidate behavior (surfaced in [`checkout/runner/report.py`](checkout/runner/report.py) and [`checkout/runner/collect.py`](checkout/runner/collect.py)).
 - An independent agent, which never saw the contracts' code, sorted the 314 distinct details that the hidden tests check, to look for any bias towards the contracts. Its report is in [`records/audit-hidden-tests.md`](records/audit-hidden-tests.md).
 
 ## Read this before you quote a number

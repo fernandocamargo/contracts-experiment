@@ -104,6 +104,7 @@ def collect(run):
     tests = json.load(open(f"{run}/tests.json")) if os.path.exists(f"{run}/tests.json") else {}
     verdict = {key: summary.get(key) for key in ("builds", "hidden_pass", "hidden_total", "all_pass", "rule_findings",
                                                  "lines_added", "lines_removed", "seconds", "invalid")}
+    verdict.update({key: summary[key] for key in ('failure_class', 'failure_reasons', 'phase_outcomes', 'hidden_diagnostics') if key in summary})
     verdict.update(tests)
     events.append((end, None, "verdict", verdict))
     run_id = os.path.basename(os.path.normpath(run))
