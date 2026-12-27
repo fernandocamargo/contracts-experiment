@@ -230,7 +230,7 @@ The chat setups have the same limits: 60 minutes and 250 model steps for each ta
 ### How every run is scored
 
 - The agent works in a sandbox that cannot read the hidden tests. They are copied in only after it finishes.
-- The code must build, and the hidden tests run under Go's race detector.
+- The code must build, and the hidden tests run under Go's race detector inside a separate unprivileged evaluation boundary ([`checkout/runner/eval-sandbox.sh`](checkout/runner/eval-sandbox.sh)): `git diff` is captured inside the agent sandbox, `go build` and `go test` run on a copied workspace with results redirected by the trusted parent shell, and Linux runs drop to `EVAL_USER` (`evaluator`, falling back to `AGENT_USER`) with network namespace egress isolation (keeping loopback for local test servers) when supported. [`checkout/runner/linux/check-isolation.sh`](checkout/runner/linux/check-isolation.sh) verifies both boundaries with inert filesystem, egress, and loopback canaries. Because Go tests still run in-process with candidate code, concealing hidden inputs from adversarial candidate code would require an out-of-process oracle.
 - A rule checker flags calls that every feature must avoid: the real clock, direct logging, direct HTTP calls.
 - A change outside the feature's folder stops a task from counting as fully right.
 - An independent agent, which never saw the contracts' code, sorted the 314 distinct details that the hidden tests check, to look for any bias towards the contracts. Its report is in [`records/audit-hidden-tests.md`](records/audit-hidden-tests.md).

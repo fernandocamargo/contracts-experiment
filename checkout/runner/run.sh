@@ -70,6 +70,7 @@ finish_run() {
   if [ -n "${AGENTPID:-}" ]; then terminate_tree "$AGENTPID"; wait "$AGENTPID" 2>/dev/null; fi
   if [ -n "${WATCH:-}" ]; then terminate_tree "$WATCH"; wait "$WATCH" 2>/dev/null; fi
   cleanup_auth || status=1
+  if [ -n "${EVAL_CELL:-}" ]; then rm -rf -- "$EVAL_CELL"; rmdir "$CELL" 2>/dev/null || true; fi
   python3 -I "$ROOT/checkout/runner/token_scan.py" "$RUN" || status=1
   [ "$RESULT_REPORTED" = 1 ] || echo "$RUN"
   exit "$status"
@@ -331,8 +332,24 @@ case "$AGENT" in
 esac
 END=$(date +%s)
 cleanup_auth || exit 1
-# The agent is done: on Linux its cell goes back to root, so the agent keeps no access and git reads the work as the
-# runner's own (git refuses a repository that another user owns, and the diff of every budget run failed: #1452).
+# Git can run candidate-configured filters, so capture the diff inside the agent boundary too.
+if [ "$AGENT" != smoke ]; then
+  record_diff() {
+    git add -A && git diff --cached --numstat -- "${OWNED[@]}" ':!*zz_generated.go' ':!*_test.go' >&3 \
+      && git diff --cached -- "${OWNED[@]}" ':!*zz_generated.go' >&4 \
+      && git diff --cached --name-only | grep -Ev "$ALLOWED" >&5
+  }
+  if [ "$(uname)" = Darwin ]; then
+    (cd "$WORK" && sandboxed bash -c "$(declare -p OWNED ALLOWED); $(declare -f record_diff); record_diff" ) 3> "$RUN/diff.numstat" 4> "$RUN/diff.patch" 5> "$RUN/outside.txt"
+  else
+    chown -R "$AGENT_USER": "$CELL" || exit 1
+    (cd "$WORK" && runuser -u "$AGENT_USER" -- env -i PATH="$PATH" HOME="$AGENT_HOME" \
+      GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$WORK" \
+      bash -c "$(declare -p OWNED ALLOWED); $(declare -f record_diff); record_diff") \
+      3> "$RUN/diff.numstat" 4> "$RUN/diff.patch" 5> "$RUN/outside.txt"
+  fi
+fi
+# The agent is done: Linux returns the cell to root before moving it into the run record.
 [ "$(uname)" = Darwin ] || chown -R root: "$CELL"
 # Its cell moves into the run's record, where no later agent can read it.
 cp -R "$AGENT_DIR/." "$RUN/agent/" 2>/dev/null
@@ -344,15 +361,37 @@ for folder in "${OWNED[@]}"; do [ -f "$WORK/$folder/REQUEST.md" ] && cp "$WORK/$
 [ -f "$WORK/CONFLICT.md" ] && cp "$WORK/CONFLICT.md" "$RUN/CONFLICT.md"  # way A's stop, kept as way B+'s REQUEST.md is
 # Ways B and B+ are judged on the files their agent left, as way A is: the runner does not run the generator again
 # (the audit of way B, decided by the author, #1395). An agent that never ran it leaves stale wiring, and pays for it.
-(cd "$WORK" && git add -A && git diff --cached --numstat -- "${OWNED[@]}" ':!*zz_generated.go' ':!*_test.go' > "$RUN/diff.numstat" \
-  && git diff --cached -- "${OWNED[@]}" ':!*zz_generated.go' > "$RUN/diff.patch" \
-  && git diff --cached --name-only | grep -Ev "$ALLOWED" > "$RUN/outside.txt")
-(cd "$WORK" && go build ./... > "$RUN/build.txt" 2>&1); BUILD=$?
-mkdir -p "$WORK/checkout/zzcheck"
-cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$WORK/checkout/"
+# Evaluate a separate, root-owned snapshot: results and trusted scripts stay outside its boundary.
+. "$ROOT/checkout/runner/eval-sandbox.sh"
+EVAL_CELL="$CELL/eval"; EVAL_WORK="$EVAL_CELL/work"; EVAL_TMP="$EVAL_CELL/tmp"
+mkdir -p "$EVAL_CELL" || exit 1
+cp -R "$WORK" "$EVAL_WORK" || exit 1
+mkdir -p "$EVAL_TMP" || exit 1
+if [ "$(uname)" != Darwin ]; then
+  EVAL_USER=${EVAL_USER:-$AGENT_USER}
+  chmod 700 "$RUN" && chmod 755 "$CELL" || exit 1
+  chown -R root: "$EVAL_CELL" || exit 1
+  chmod -R a+rX,go-w "$EVAL_WORK" || exit 1
+  chown root:"$(id -gn "$EVAL_USER")" "$EVAL_CELL" && chmod 750 "$EVAL_CELL" || exit 1
+  chown "$EVAL_USER": "$EVAL_TMP" || exit 1
+  chmod 700 "$EVAL_TMP" || exit 1
+  if runuser -u "$EVAL_USER" -- test -x "$ROOT" ||
+     runuser -u "$EVAL_USER" -- test -x "$RUN"; then
+    echo "evaluation user can access trusted paths; check ROOT and RUN permissions" >&2; exit 1
+  fi
+  eval_network
+fi
+(cd "$EVAL_WORK" && eval_sandboxed go build ./...) > "$RUN/build.txt" 2>&1; BUILD=$?
+# Reject a candidate-controlled ancestor before copying trusted files into the snapshot.
+[ -d "$EVAL_WORK/checkout" ] && [ ! -L "$EVAL_WORK/checkout" ] || { echo "invalid checkout directory" >&2; exit 1; }
+rm -rf "$EVAL_WORK/checkout/tasks" "$EVAL_WORK/checkout/hidden" "$EVAL_WORK/checkout/zzcheck" || exit 1
+mkdir -p "$EVAL_WORK/checkout/zzcheck" || exit 1
+cp -R "$ROOT/checkout/tasks" "$ROOT/checkout/hidden" "$EVAL_WORK/checkout/" || exit 1
 GLUE_ARM="$ARM"; [ "$ARM" = 0 ] && GLUE_ARM=a; [ "$ARM" = c ] && GLUE_ARM=b
-"$TASKS" glue "$GLUE_ARM" "$TASK" "$WORK/checkout/zzcheck/hidden_test.go"
-(cd "$WORK" && go test -race -count=1 -timeout 600s -json ./checkout/zzcheck/ > "$RUN/hidden.jsonl" 2>&1)
+"$TASKS" glue "$GLUE_ARM" "$TASK" "$EVAL_WORK/checkout/zzcheck/hidden_test.go" || exit 1
+if [ "$(uname)" != Darwin ]; then chmod -R a+rX,go-w "$EVAL_WORK/checkout" || exit 1; fi
+# The test binary shares memory with candidate code; hidden inputs need an out-of-process oracle for secrecy.
+(cd "$EVAL_WORK" && eval_sandboxed go test -race -count=1 -timeout 600s -json ./checkout/zzcheck/) > "$RUN/hidden.jsonl" 2>&1
 EXISTING=(); for folder in "${OWNED[@]}"; do [ -d "$WORK/$folder" ] && EXISTING+=("$WORK/$folder"); done
 if [ ${#EXISTING[@]} -gt 0 ]; then "$ROOT/runs/bin/checkout-rules" "${EXISTING[@]}" > "$RUN/rules.txt" 2>&1; else : > "$RUN/rules.txt"; fi
 REQUESTS=$("$TASKS" json "$TASK" | python3 -I -c "import sys,json;t=json.load(sys.stdin);p=t.get('params') or {};print('1' if t['family']=='growth' and p.get('first') else '0')")

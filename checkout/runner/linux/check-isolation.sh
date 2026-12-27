@@ -31,6 +31,30 @@ check_server() {
   esac
 }
 check_server
+
+# Exercise the same evaluation wrapper, with inert files and a local listener.
+. "$ROOT/checkout/runner/eval-sandbox.sh"
+EVAL_USER=${EVAL_USER:-${AGENT_USER:-agent}}
+EVAL_CELL="$OWN/eval"; EVAL_TMP="$EVAL_CELL/tmp"; EVAL_RUN="$OWN/eval-run"
+mkdir -p "$EVAL_TMP" "$EVAL_RUN"
+chown -R root: "$EVAL_CELL" "$EVAL_RUN"
+chown root:"$(id -gn "$EVAL_USER")" "$EVAL_CELL"
+chmod 755 "$OWN"; chmod 750 "$EVAL_CELL"; chmod 700 "$EVAL_RUN" "$EVAL_TMP"
+chown "$EVAL_USER": "$EVAL_TMP"
+canary=$(mktemp "$ROOT/.eval-canary.XXXXXX") || exit 1
+chmod 600 "$canary"
+eval_network
+must_eval() { if (cd "$EVAL_CELL" && eval_sandboxed "${@:2}") >/dev/null 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; FAIL=1; fi; }
+mustnot_eval() { if (cd "$EVAL_CELL" && eval_sandboxed "${@:2}") >/dev/null 2>&1; then echo "FAIL  $1"; FAIL=1; else echo "ok    $1"; fi; }
+mustnot_eval "evaluation cannot read root canary" cat "$canary"
+mustnot_eval "evaluation cannot write results" touch "$EVAL_RUN/probe"
+must_eval "evaluation loopback works" python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); c=socket.create_connection(s.getsockname(), 2); a,_=s.accept(); c.close(); a.close(); s.close()'
+if [ "$EVAL_NET" = 1 ]; then
+  mustnot_eval "evaluation cannot connect outside loopback" python3 -I -c 'import socket; socket.create_connection(("1.1.1.1", 443), 2)'
+else
+  echo "SKIP  evaluation egress canary (network isolation unavailable)"
+fi
+rm -f "$canary"
 if python3 -I "$ROOT/checkout/runner/test_opencode_tools.py" > /dev/null 2>&1; then
   echo "ok    all OpenCode ways deny execute, webfetch, websearch and subagent"
 else
