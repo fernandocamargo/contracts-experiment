@@ -1,6 +1,6 @@
 # The report of a batch: one row per task, the ways side by side, then the totals.
 #   report.py <batch name>
-import json, os, sys
+import json, os, sys, collections
 from pathlib import Path
 WAYS = {'0': '0', 'a': 'A', 'b': 'B', 'bp': 'B+', 'c': 'C'}
 BUILD_COMMANDS = ('build', 'vet', 'test', 'generate', 'check')
@@ -46,10 +46,12 @@ def main(batch, runs=None):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     runs = runs or os.path.join(root, 'runs', 'checkout')
     rows, invalid, grouped = {}, [], {}
+    failures = collections.Counter()
     for line in Path(runs, 'batches', batch + '.txt').read_text(encoding='utf-8').splitlines():
         path = os.path.join(runs, line.strip(), 'summary.json')
         if line.strip() and os.path.exists(path):
             summary = json.loads(Path(path).read_text(encoding='utf-8'))
+            failures[summary.get('failure_class', 'unclassified')] += 1
             if summary.get('invalid'):
                 invalid.append(f"{line.strip()}: {summary['invalid']}")
                 continue
@@ -89,6 +91,8 @@ def main(batch, runs=None):
             values = [agent, command_counts(harness)] + [
                 f"{sum(item[name + '_after_last_edit'] for item in measured)}/{count}" for name in ('build', 'test')]
         print(f"| {model} | {WAYS[arm]} | {passed} | " + ' | '.join(values) + ' |')
+    if failures:
+        print('\nFailure classes: ' + ', '.join(f'{name} {count}' for name, count in sorted(failures.items())))
     if invalid:
         print(f"\n{len(invalid)} invalid runs (the provider refused them), left out:")
         for each in invalid: print('- ' + each)

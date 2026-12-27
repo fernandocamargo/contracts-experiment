@@ -4,6 +4,8 @@
 import json, os, sys, glob, collections, re, shlex
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'runner'))
+from failure_taxonomy import agent_phase, hidden_events
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qualify.verdict import shell_actions, shell_commands, test_output, verdict
 
@@ -271,13 +273,10 @@ def main(expected=None):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if expected is None:
         expected = json.loads(Path(root, 'checkout', 'hidden', 'expected.json').read_text())[task]
-    passed = set()
-    for line in lines(Path(run, 'hidden.jsonl'), errors='replace'):
-        try: event = json.loads(line)
-        except ValueError: continue
-        name = event.get('Test', '')
-        if event.get('Action') == 'pass' and name.startswith('TestHidden/') and name.count('/') == 1:
-            passed.add(name.split('/', 1)[1])
+    events, hidden = hidden_events(Path(run, 'hidden.jsonl'), expected, build == '0')
+    passed = {event.get('Test', '').split('/', 1)[1] for event in events
+              if event.get('Action') == 'pass' and isinstance(event.get('Test'), str)
+              and event['Test'].startswith('TestHidden/') and event['Test'].count('/') == 1}
     # A check that did not run (the build failed, or the tests stopped) counts as failed.
     failed = [name for name in expected if name not in passed]
     added = removed = 0
@@ -303,6 +302,7 @@ def main(expected=None):
     # Every tool call, and the calls to a tool that the agent does not have (#1460): OpenCode answers them with an error
     # that starts "No tool named". gpt-oss calls its training's browser tools (search, open, find) in every way.
     tool_calls = edit_errors = calls = 0
+    malformed_tool = False
     failed_answers = collections.Counter()
     unknown_tools = collections.Counter()
     for path in glob.glob(os.path.join(run, 'agent', '*.jsonl')):
@@ -314,9 +314,13 @@ def main(expected=None):
                 calls += 1
                 if event.get('failure_kind'): failed_answers[event['failure_kind']] += 1
             part = event.get('part') if isinstance(event, dict) and event.get('type') == 'tool_use' else None
+            if isinstance(event, dict) and event.get('type') == 'tool_use':
+                if not isinstance(part, dict) or not isinstance(part.get('tool'), str) or not isinstance(part.get('state'), dict) or not isinstance(part['state'].get('input'), dict):
+                    malformed_tool = True
             if isinstance(part, dict):
                 tool_calls += 1
-                state = part.get('state') or {}
+                state = part.get('state')
+                state = state if isinstance(state, dict) else {}
                 if part.get('tool') in ('edit', 'write', 'patch', 'apply_patch') and state.get('status') == 'error': edit_errors += 1
                 if str(state.get('error', '')).startswith('No tool named'): unknown_tools[str(part.get('tool'))] += 1
     # A run the model's provider refused (a usage limit, a rate limit, an outage) says nothing about the ways: it is
@@ -343,6 +347,24 @@ def main(expected=None):
         'unassigned_share': measured.get('unassigned_share') if arm == 'c' else None,
         'variant': measured.get('variant', os.environ.get('VARIANT', '') if arm == 'c' else ''),
     }
+    driver_status = measured.get('driver_status') or ''
+    driver_timeout = arm == 'c' and 'context deadline exceeded' in driver_status.lower()
+    driver_invalid = arm == 'c' and not driver_timeout and driver_status != 'passed' and bool(driver_status) and any(
+        failed_answers[kind] for kind in ('transport', 'refused'))
+    exit_phase = 'timeout' if driver_timeout else agent_phase(status)
+    agent = 'invalidated' if invalid or driver_invalid else exit_phase
+    phases = {'agent': agent, 'build': 'ok' if build == '0' else 'skipped' if build == 'skipped' else 'failed', 'hidden_tests': hidden['status']}
+    # Precedence: provider, agent, tool calls, build, evaluator, missing checks, failed checks, outside changes.
+    signals = [
+        ('provider_invalidated', agent == 'invalidated'), ('agent_timeout', exit_phase == 'timeout'),
+        ('agent_error', exit_phase == 'exit_error'), ('malformed_tool_call', malformed_tool or bool(unknown_tools)),
+        ('build_fail', build not in ('0', 'skipped')), ('evaluator_error', hidden['status'] in ('evaluator_error', 'timeout')),
+        ('hidden_not_run', bool(hidden['hidden_not_run'])), ('hidden_test_fail', bool(hidden['hidden_failed'])),
+        ('outside_changes', bool(outside)),
+    ]
+    reasons = [name for name, present in signals if present]
+    summary.update(phase_outcomes=phases, failure_class=reasons[0] if reasons else 'none',
+                   failure_reasons=reasons, hidden_diagnostics=hidden)
     summary.update(measured)
     Path(run, 'summary.json').write_text(json.dumps(summary, indent=1))
     print(f"{os.path.basename(run)}: {'INVALID (' + invalid + '), ' if invalid else ''}build {'ok' if summary['builds'] else 'FAIL'}, hidden {summary['hidden_pass']}/{summary['hidden_total']}"
