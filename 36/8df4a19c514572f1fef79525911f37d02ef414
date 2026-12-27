@@ -1,0 +1,41 @@
+checkout/runner/test_eval_isolation.py
+  s_d470cf3c6b0338::t_9694f25096f64c 1-24,49-89
+  s_d470cf3c6b0338::t_6069faa45b8e51 25-28,31-48
+  s_d470cf3c6b0338::t_6cbd77a9956083 29-30
+checkout/runner/linux/check-isolation.sh
+  s_d470cf3c6b0338::t_9694f25096f64c 42
+  s_d470cf3c6b0338::t_6e95223d43ff0e 34-41,43-57
+checkout/runner/run.sh
+  s_d470cf3c6b0338::t_6aa29cf9896dcc 372
+  s_d470cf3c6b0338::t_6b01c2475b1614 73,335-352,364-371,373-389,391-394
+README.md
+  s_39a0bc5e297f57::t_4018af71c20daf 233
+checkout/runner/eval-sandbox.sh
+  s_d470cf3c6b0338::t_596b8740d3f66a 1-21
+checkout/runner/linux/setup.sh
+  s_d470cf3c6b0338::t_a45cb2c7441fb2 27,47,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "368df4a19c514572f1fef79525911f37d02ef414",
+  "prompts": {},
+  "sessions": {
+    "s_39a0bc5e297f57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b7f2-31c9-7cd2-b50d-bad669e5c66e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Fernando Camargo Del Buono <fernando.camargo@deliveryhero.com>"
+    },
+    "s_d470cf3c6b0338": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b7f2-f132-75d3-aff6-f665e14314fb",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Fernando Camargo Del Buono <fernando.camargo@deliveryhero.com>"
+    }
+  }
+}
