@@ -24,7 +24,7 @@ chmod 700 /root
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q git python3 python3-venv curl ca-certificates zstd procps util-linux tar gzip rsync
+apt-get install -y -q git python3 python3-venv curl ca-certificates zstd procps util-linux iproute2 tar gzip rsync
 
 python3 -m venv "$ROOT/.build-qual/venv"
 "$ROOT/.build-qual/venv/bin/python" -m pip install -r "$ROOT/checkout/runner/qualify/requirements.txt"
@@ -44,6 +44,7 @@ if ! opencode --version 2>/dev/null | grep -q '2.4.0'; then
 fi
 
 id agent >/dev/null 2>&1 || useradd --create-home --shell /bin/bash agent
+id evaluator >/dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin evaluator
 mkdir -p /srv/cells /srv/go && chown root:root /srv/cells && chmod 711 /srv/cells && chown -R agent: /srv/go
 
 cat > /etc/experiment.env <<ENV
@@ -51,6 +52,7 @@ export PATH=$ROOT/.build-qual/venv/bin:/usr/local/go/bin:/usr/local/bin:\$PATH
 export WORKROOT=/srv/cells
 export SHARED_GO=/srv/go
 export AGENT_USER=agent
+export EVAL_USER=evaluator
 export SERVING=$SERVING
 export VLLM_MODEL=${VLLM_MODEL:-}
 ENV
